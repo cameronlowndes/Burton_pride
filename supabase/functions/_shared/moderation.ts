@@ -49,55 +49,82 @@ export function validPolicy(value: unknown): value is Policy {
           r.category,
         ) &&
         typeof r.phrase === "string" &&
-        r.phrase.trim().length >= 3 &&
-        r.phrase.length <= 200 &&
+        Array.from(r.phrase.trim()).length >= 3 &&
+        Array.from(r.phrase).length <= 200 &&
         ["hide", "review"].includes(r.action),
     )
   );
 }
+const WORD_CHARACTER = /[\p{L}\p{M}\p{N}\p{Pc}]/u;
+const BEFORE_WORD = `(?<!${WORD_CHARACTER.source})`;
+const AFTER_WORD = `(?!${WORD_CHARACTER.source})`;
+
+function normalizeReviewText(text: string): string {
+  return text.normalize("NFKC").toLocaleLowerCase("en-GB")
+    .replace(/[‘’]/gu, "'")
+    .replace(/[\s\p{White_Space}\u200B]+/gu, " ")
+    .trim();
+}
+
+function literalPhraseMatches(text: string, configuredPhrase: string): boolean {
+  const phrase = normalizeReviewText(configuredPhrase);
+  const characters = Array.from(phrase);
+  if (!characters.length) return false;
+  const start = WORD_CHARACTER.test(characters[0]) ? BEFORE_WORD : "";
+  const end = WORD_CHARACTER.test(characters[characters.length - 1]) ? AFTER_WORD : "";
+  const literal = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(start + literal + end, "u").test(text);
+}
+
+function wholeWords(pattern: string): RegExp {
+  return new RegExp(BEFORE_WORD + "(?:" + pattern + ")" + AFTER_WORD, "u");
+}
+
+const DIRECT_THREAT = wholeWords(
+  "(?:i(?: will| shall| am going to|'ll|'m going to)|we(?: will| shall| are going to|'ll|'re going to))" +
+  " (?:kill|shoot|stab|attack|hurt) (?:you|him|her|them|everyone|everybody)",
+);
+const GROUP_THREAT = wholeWords(
+  "(?:kill|shoot|stab|attack) (?:everyone|everybody|all of (?:you|them)|all (?:the )?people|every person)",
+);
+const SELF_HARM_ABUSE = wholeWords("kill yourself|take your own life");
+
 export function classify(content: string, policy: Policy): Decision {
-  const base = {
-    categories: [] as string[],
-    policyVersion: policy.version || "unconfigured",
+  const policyVersion = policy.version || "unconfigured";
+  if (!validPolicy(policy)) return {
+    policyVersion,
+    categories: [],
+    decision: "review",
+    reason: "Policy is unavailable. Human review is required.",
+    actionStatus: "review",
   };
-  if (!validPolicy(policy))
-    return {
-      ...base,
-      decision: "review",
-      reason: "Policy is not approved or is invalid.",
-      actionStatus: "review",
-    };
-  const normal = content.normalize("NFKC").toLocaleLowerCase("en-GB");
-  const matches = policy.rules.filter((r) =>
-    normal.includes(
-      r.phrase.trim().normalize("NFKC").toLocaleLowerCase("en-GB"),
-    ),
-  );
-  if (!matches.length)
-    return {
-      ...base,
-      decision: "allow",
-      reason:
-        "No configured rule matched. This is not a comprehensive safety assessment.",
-      actionStatus: "none",
-    };
-  const categories = [...new Set(matches.map((r) => r.category))];
-  // Context/sensitive speech is always reviewed. Operators opt each phrase into hiding.
-  const uncertain =
-    /["“”]|\b(not|never|against|report|reported|quoting|condemn|reclaim)\b/i.test(
-      normal,
-    ) ||
-    categories.includes("threat") ||
-    categories.includes("hate");
-  const hide = !uncertain && matches.every((r) => r.action === "hide");
+
+  const text = normalizeReviewText(content);
+  const categories = new Set<string>();
+  const signals: string[] = [];
+
+  for (const rule of policy.rules) {
+    if (literalPhraseMatches(text, rule.phrase)) categories.add(rule.category);
+  }
+  if (categories.size) signals.push("configured phrase");
+  if (DIRECT_THREAT.test(text) || GROUP_THREAT.test(text)) {
+    categories.add("threat");
+    signals.push("selected threat wording");
+  }
+  if (SELF_HARM_ABUSE.test(text)) {
+    categories.add("abuse");
+    signals.push("wording urging self-harm");
+  }
+
+  const flagged = signals.length > 0;
   return {
-    ...base,
-    categories,
-    decision: hide ? "hide" : "review",
-    reason: uncertain
-      ? "Sensitive or contextual language requires human review."
-      : "Matched approved phrase policy.",
-    actionStatus: hide ? "applied" : "review",
+    policyVersion,
+    categories: [...categories],
+    decision: flagged ? "review" : "allow",
+    reason: flagged
+      ? `Review signal matched (${signals.join(", ")}). A moderator should assess the context.`
+      : "No configured phrase or selected pattern matched. Safety remains unassessed.",
+    actionStatus: flagged ? "review" : "none",
   };
 }
 export function normalizeEvents(

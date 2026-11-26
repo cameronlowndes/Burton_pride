@@ -15,13 +15,7 @@ export async function GET() {
   try {
     await requireModeration();
 
-    const { data, error } = await supabaseAdmin
-      .from("moderation_policy_versions")
-      .select("id,version,approved_at")
-      .not("approved_at", "is", null)
-      .order("version", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    const { data, error } = await supabaseAdmin.rpc("moderation_active_policy").maybeSingle();
 
     if (error) throw error;
     return json({ ok: true, policy: data });

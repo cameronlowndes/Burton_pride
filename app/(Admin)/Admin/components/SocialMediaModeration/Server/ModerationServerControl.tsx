@@ -18,7 +18,14 @@ type PolicyStatus = { ok: true; policy: ApprovedPolicy | null };
 type Snapshot = {
   serverTime: string;
   canControl: boolean;
+  controlPasswordConfigured: boolean;
+  controlPasswordRequiresRotation: boolean;
+  canManageControlPassword: boolean;
   canReview: boolean;
+  securityEvents: null | { available: false } | {
+    available: true;
+    events: { id: number; action: string; outcome: string; created_at: string; actor: string | null }[];
+  };
   service: {
     enabled: boolean;
     status: string;
@@ -90,7 +97,7 @@ async function request(path: string, payload?: unknown, signal?: AbortSignal) {
         data.error ||
           "Server request failed. Refresh the dashboard before trying again.",
       ),
-      { status: response.status },
+      { status: response.status, code: data.code },
     );
   return data;
 }
@@ -108,11 +115,12 @@ export default function ModerationServerControl() {
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
-  const [proof, setProof] = useState("");
+  const [proof, setProof] = useState<{ proof: string; expiresAt: string } | null>(null);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [verificationError, setVerificationError] = useState("");
+  const [passwordStatus, setPasswordStatus] = useState("");
   const codeRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -128,7 +136,7 @@ export default function ModerationServerControl() {
       setError("");
     } catch (e) {
       if ([401, 403, 503].includes((e as { status?: number }).status || 0)) {
-        setData(null); setProof(""); setCode(""); setPassword("");
+        setData(null); setProof(null); setCode(""); setPassword("");
       }
       if (signal?.reason === "unmount") return;
       setPolicyStatus("unavailable");
@@ -165,7 +173,7 @@ export default function ModerationServerControl() {
   const close = () => {
     dialog.current?.close();
     setAction(null);
-    setProof("");
+    setProof(null);
     setCode("");
     setPassword("");
     setShowPassword(false);
@@ -173,13 +181,15 @@ export default function ModerationServerControl() {
     trigger.current?.focus();
   };
   const open = (value: Action) => {
-    actionGeneration.current = data?.service.generation ?? 0;
+    if (!data?.canControl || !data.controlPasswordConfigured ||
+        (data.controlPasswordRequiresRotation && !data.canManageControlPassword)) return;
+    actionGeneration.current = data.service.generation;
     trigger.current = document.activeElement as HTMLElement;
     setVerificationError("");
     setAction(value);
   };
   const submit = async () => {
-    if (!data || !action || submitting.current) return;
+    if (!data?.canControl || !action || submitting.current) return;
     setVerificationError("");
     if (!proof && !/^\d{6}$/.test(code)) {
       setVerificationError("Enter the six-digit Authenticator code.");
@@ -187,7 +197,7 @@ export default function ModerationServerControl() {
       return;
     }
     if (proof && !password) {
-      setVerificationError("Enter the Main Admin password.");
+      setVerificationError("Enter the moderation verification password.");
       passwordRef.current?.focus();
       return;
     }
@@ -195,15 +205,15 @@ export default function ModerationServerControl() {
     setBusy(true);
     try {
       if (!proof) {
-        const result = await request(`${API}/verify`, { action, code });
-        setProof(result.proof);
+        const result = await request(`${API}/verify`, { action, generation: actionGeneration.current, code });
+        setProof({ proof: result.proof, expiresAt: result.expiresAt });
         setCode("");
         setTimeout(() => passwordRef.current?.focus(), 0);
       } else {
         await request(API, {
           action,
           generation: actionGeneration.current,
-          proof,
+          proof: proof.proof,
           password,
         });
         close();
@@ -213,13 +223,18 @@ export default function ModerationServerControl() {
         await load();
       }
     } catch (e) {
-      if ([401, 403, 503].includes((e as { status?: number }).status || 0)) {
-        setData(null); setProof(""); setCode(""); setPassword("");
+      const failure = e as { status?: number; code?: string };
+      if (failure.code === "revision_changed" || failure.status === 401 ||
+          (failure.status === 403 && !failure.code)) {
+        close();
+        await load();
+        setMessage(e instanceof Error ? e.message : "Review service status before trying again.");
+        return;
       }
       setVerificationError(
         e instanceof Error ? e.message : "Verification failed.",
       );
-      setProof("");
+      setProof(null);
       setPassword("");
       setCode("");
       setTimeout(() => codeRef.current?.focus(), 0);
@@ -229,7 +244,7 @@ export default function ModerationServerControl() {
     }
   };
   const start = async () => {
-    if (!data || submitting.current) return;
+    if (!data?.canControl || submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setMessage("");
@@ -242,9 +257,32 @@ export default function ModerationServerControl() {
       await load();
     } catch (e) {
       if ([401, 403, 503].includes((e as { status?: number }).status || 0)) {
-        setData(null); setProof(""); setCode(""); setPassword("");
+        setData(null); setProof(null); setCode(""); setPassword("");
       }
-      setError(e instanceof Error ? e.message : "Start failed.");
+      if ((e as { code?: string }).code === "revision_changed") {
+        await load();
+        setMessage("Service state changed. Review the updated dashboard.");
+      } else {
+        setError(e instanceof Error ? e.message : "Start failed.");
+      }
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+  const updateControlPassword = async (form: HTMLFormElement) => {
+    if (!data?.canManageControlPassword || submitting.current) return;
+    const { password, confirmation, code } = Object.fromEntries(new FormData(form));
+    form.reset();
+    submitting.current = true;
+    setBusy(true);
+    setPasswordStatus("");
+    try {
+      await request(`${API}/password`, { password, confirmation, code });
+      await load();
+      setPasswordStatus("Moderation verification password saved.");
+    } catch (e) {
+      setPasswordStatus(e instanceof Error ? e.message : "Password update could not be confirmed.");
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -269,7 +307,7 @@ export default function ModerationServerControl() {
       await load();
     } catch (e) {
       if ([401, 403, 503].includes((e as { status?: number }).status || 0)) {
-        setData(null); setProof(""); setCode(""); setPassword("");
+        setData(null); setProof(null); setCode(""); setPassword("");
       }
       setMessage(
         e instanceof Error ? e.message : "Review could not be recorded.",
@@ -280,7 +318,18 @@ export default function ModerationServerControl() {
     }
   };
   const s = data?.service;
+  const canUseProtectedControls = data?.controlPasswordConfigured &&
+    (!data.controlPasswordRequiresRotation || data.canManageControlPassword);
   const current = now + offset.current;
+  const proofExpiresAt = proof ? Date.parse(proof.expiresAt) : null;
+  useEffect(() => {
+    if (proofExpiresAt === null || current < proofExpiresAt || busy) return;
+    setProof(null);
+    setPassword("");
+    setShowPassword(false);
+    setVerificationError("Verification expired. Enter a new Authenticator code.");
+    setTimeout(() => codeRef.current?.focus(), 0);
+  }, [busy, current, proofExpiresAt]);
   const hasApprovedPolicy = !!(policyStatus && policyStatus !== "unavailable" && policyStatus.policy);
   const serviceWarning = hasApprovedPolicy &&
     s?.error?.trim() === "Moderation paused: verify both Meta connections and approve a moderation policy."
@@ -380,14 +429,14 @@ export default function ModerationServerControl() {
                 <>
                   <button
                     className={`${button} min-w-52 ${s.enabled ? "border-red-300/40 bg-red-500/10 text-red-100" : "border-purple-300/40 bg-purple-500/20 text-purple-100"}`}
-                    disabled={busy || !!error}
+                    disabled={busy || !!error || (s.enabled && !canUseProtectedControls)}
                     onClick={() => (s.enabled ? open("stop") : void start())}
                   >
                     {s.enabled ? "Turn Server Off" : "Turn Server On"}
                   </button>
                   <button
                     className={button}
-                    disabled={busy || !!error || !s.enabled}
+                    disabled={busy || !!error || !s.enabled || !canUseProtectedControls}
                     onClick={() => open("restart")}
                   >
                     Restart Server
@@ -395,8 +444,7 @@ export default function ModerationServerControl() {
                 </>
               ) : (
                 <p className="text-sm text-slate-300">
-                  Your account can view status. Server controls require
-                  moderation control permission.
+                  Server controls require both View moderation and Control moderation.
                 </p>
               )}
               <button
@@ -482,6 +530,75 @@ export default function ModerationServerControl() {
           </>
         ) : null}
       </section>
+      {data?.canControl && !data.controlPasswordConfigured && (
+        <p role="status" className="rounded-xl border border-amber-300/40 bg-amber-500/10 p-4 text-sm text-amber-100">
+          A Main Admin must set the moderation verification password before anyone can stop, restart or refresh the service.
+        </p>
+      )}
+      {data?.controlPasswordRequiresRotation && (
+        <p role="status" className="rounded-xl border border-amber-300/40 bg-amber-500/10 p-4 text-sm text-amber-100">
+          A Main Admin must change the moderation verification password before delegated operators can stop, restart or refresh the service.
+        </p>
+      )}
+      {data?.canManageControlPassword && (
+        <details className={card}>
+          <summary className="cursor-pointer text-lg font-semibold">
+            {data.controlPasswordConfigured ? "Change moderation verification password" : "Set moderation verification password"}
+          </summary>
+          <p className="mt-3 text-sm text-slate-300">
+            This shared password is used only for moderation service controls. Each operator also needs their own Authenticator code.
+          </p>
+          <form className="mt-4 grid gap-4 sm:grid-cols-2" onSubmit={(event) => {
+            event.preventDefault();
+            void updateControlPassword(event.currentTarget);
+          }}>
+            <label className="text-sm font-semibold">
+              New verification password
+              <input className={field} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={72} required />
+            </label>
+            <label className="text-sm font-semibold">
+              Confirm verification password
+              <input className={field} name="confirmation" type="password" autoComplete="new-password" minLength={12} maxLength={72} required />
+            </label>
+            <label className="text-sm font-semibold">
+              Your Authenticator code
+              <input className={field} name="code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required />
+            </label>
+            <button className={`${button} self-end`} disabled={busy} type="submit">Save verification password</button>
+          </form>
+          {passwordStatus && <p role="status" className="mt-3 text-sm text-slate-200">{passwordStatus}</p>}
+        </details>
+      )}
+      {data?.securityEvents && (
+        <details className={card}>
+          <summary className="cursor-pointer text-lg font-semibold">Recent moderation security events</summary>
+          {!data.securityEvents.available ? (
+            <p className="mt-3 text-sm text-slate-300">Security events are temporarily unavailable.</p>
+          ) : data.securityEvents.events.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-300">No security events recorded.</p>
+          ) : (
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead><tr>
+                  {["Time (UK)", "Operator", "Action", "Outcome"].map((label) => (
+                    <th key={label} scope="col" className="px-2 py-2 font-semibold">{label}</th>
+                  ))}
+                </tr></thead>
+                <tbody>
+                  {data.securityEvents.events.map((event) => (
+                    <tr key={event.id} className="border-t border-white/15">
+                      <td className="whitespace-nowrap px-2 py-2">{date(event.created_at)}</td>
+                      <td className="px-2 py-2">{event.actor || "Unknown"}</td>
+                      <td className="px-2 py-2">{event.action.replaceAll("_", " ").replaceAll(":", " · ")}</td>
+                      <td className="px-2 py-2">{event.outcome.replaceAll("_", " ").replaceAll(":", " · ")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </details>
+      )}
       {data && s ? (
         <>
           <section className={card} aria-labelledby="maintenance-title">
@@ -492,7 +609,7 @@ export default function ModerationServerControl() {
               {data.canControl ? (
                 <button
                   className={button}
-                  disabled={busy || !!error || !s.enabled}
+                  disabled={busy || !!error || !s.enabled || !canUseProtectedControls}
                   onClick={() => open("refresh")}
                 >
                   Full maintenance refresh
@@ -708,19 +825,18 @@ export default function ModerationServerControl() {
           ) : (
             <>
               <p className="mb-4 text-sm text-emerald-200">
-                Authenticator verified. Complete the password check within two
-                minutes.
+                Authenticator verified. {Math.max(0, Math.ceil(((proofExpiresAt ?? current) - current) / 1000))} seconds remaining.
               </p>
               <label
                 htmlFor="server-password"
                 className="block text-sm font-semibold"
               >
-                Step 2 — Main Admin password
+                Step 2 — Moderation verification password
                 <input
                   ref={passwordRef}
                   id="server-password"
                   type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
+                  autoComplete="off"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className={field}

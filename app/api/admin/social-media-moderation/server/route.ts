@@ -1,24 +1,42 @@
-import { MODERATION_OPERATIONS } from "@/lib/moderation/permissions";
+import { canModerationOperation, requireModerationOperation } from "@/lib/moderation/access";
 import { NextRequest } from "next/server";
 import {
-  access,
   attempt,
   audit,
   body,
   db,
   errorResponse,
   fail,
-  hash,
+  claimControlProof,
+  controlPasswordStatus,
+  isControlPassword,
   json,
+  requireServiceRevision,
   sameOrigin,
   verifyControlPassword,
 } from "@/lib/moderation/server";
+import { adminDisplayName } from "@/lib/moderation/navigation";
 import { effectiveStatus } from "@/supabase/functions/_shared/moderation";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+async function recentSecurityEvents() {
+  const { data, error } = await db.from("moderation_security_events")
+    .select("id,action,outcome,created_at,actor:admin_users(full_name)")
+    .order("id", { ascending: false }).limit(20);
+  if (error) return { available: false as const };
+  return {
+    available: true as const,
+    events: (data ?? []).map(({ id, action, outcome, created_at, actor }) => ({
+      id, action, outcome, created_at,
+      actor: actor ? adminDisplayName(Array.isArray(actor) ? actor[0] : actor) : null,
+    })),
+  };
+}
+
 export async function GET() {
   try {
-    const admin = await access("moderation:view");
+    const admin = await requireModerationOperation("view");
+    const canControl = canModerationOperation(admin, "serviceControl");
     const [
       service,
       connections,
@@ -30,6 +48,8 @@ export async function GET() {
       reviewCount,
       firstStarted,
       recentRecovery,
+      passwordStatus,
+      securityEvents,
     ] = await Promise.all([
       db
         .from("moderation_service")
@@ -79,6 +99,8 @@ export async function GET() {
         .select("id", { head: true, count: "exact" })
         .eq("kind", "recovery")
         .gte("created_at", new Date(Date.now() - 86400000).toISOString()),
+      canControl ? controlPasswordStatus() : Promise.resolve(null),
+      canModerationOperation(admin, "viewAudit") ? recentSecurityEvents() : Promise.resolve(null),
     ]);
     if (
       [
@@ -102,16 +124,6 @@ export async function GET() {
     if (!s) fail("Service state is missing.", 503);
     const now = Date.now();
     const status = effectiveStatus(s, now);
-    const control = await db.rpc("moderation_authorized", {
-      p_admin: admin.id,
-      p_session: admin.security_session_id,
-      p_permission: MODERATION_OPERATIONS.serviceControl.permission,
-    });
-    const review = await db.rpc("moderation_authorized", {
-      p_admin: admin.id,
-      p_session: admin.security_session_id,
-      p_permission: MODERATION_OPERATIONS.reviewComment.permission,
-    });
     const degraded =
       !!failedCount.count || !!recentRecovery.count || s.recovery_attempts > 0;
     const base = Date.parse(
@@ -131,11 +143,15 @@ export async function GET() {
             : s.error,
       },
       connections: connections.data,
-      canControl: !control.error && control.data === true,
-      canReview: !review.error && review.data === true,
+      canControl,
+      controlPasswordConfigured: passwordStatus?.configured === true,
+      controlPasswordRequiresRotation: passwordStatus?.requiresRotation === true,
+      canManageControlPassword: canModerationOperation(admin, "manageControlPassword"),
+      canReview: canModerationOperation(admin, "reviewComment"),
       jobs: jobs.data,
       decisions: decisions.data,
       history: history.data,
+      securityEvents,
       counts: {
         queued: queuedCount.count,
         failed: failedCount.count,
@@ -160,64 +176,62 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     sameOrigin(request);
-    const admin = await access(MODERATION_OPERATIONS.serviceControl.permission);
+    const admin = await requireModerationOperation("serviceControl");
     const input = await body(request);
-    const action = String(input.action);
+    const { action, generation } = input;
     if (
-      !["start", "stop", "restart", "refresh"].includes(action) ||
-      !Number.isSafeInteger(input.generation)
-    )
+      typeof action !== "string" || !["start", "stop", "restart", "refresh"].includes(action) ||
+      typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0
+    ) {
+      await audit(admin, "command", "invalid_command");
       fail("Invalid command or service revision.");
+    }
     await attempt(admin, action);
-    let proofHash: string | null = null;
+    await requireServiceRevision(admin, action, generation);
+    let claim: string | null = null;
+    let passwordVersion: string | null = null;
     if (action !== "start") {
-      if (
-        typeof input.proof !== "string" ||
-        !/^[a-f0-9]{64}$/.test(input.proof)
-      )
-        fail("Complete Authenticator verification first.", 403);
-      proofHash = hash(input.proof);
-      const proof = await db
-        .from("moderation_proofs")
-        .select("proof_hash")
-        .eq("proof_hash", proofHash)
-        .eq("admin_id", admin.id)
-        .eq("session_id", admin.security_session_id)
-        .eq("action", action)
-        .is("consumed_at", null)
-        .gt("expires_at", new Date().toISOString())
-        .maybeSingle();
-      if (proof.error || !proof.data) {
-        await audit(admin, action, "proof_rejected");
-        fail("Verification expired or was already used. Start again.", 403);
+      if (typeof input.proof !== "string" || !/^[a-f0-9]{64}$/.test(input.proof)) {
+        await audit(admin, action, "proof_required");
+        fail("Complete Authenticator verification first.", 403, "proof_rejected");
       }
-      if (typeof input.password !== "string" || !input.password.trim()) {
-        fail("Enter the Main Admin password.", 400);
+      claim = await claimControlProof(admin, action, generation, input.proof);
+      if (isControlPassword(input.password)) {
+        passwordVersion = await verifyControlPassword(input.password, admin, action);
       }
-      if (!(await verifyControlPassword(input.password))) {
-        await db.from("moderation_proofs").update({ consumed_at: new Date().toISOString() }).eq("proof_hash", proofHash);
+      if (!passwordVersion) {
         await audit(admin, action, "password_rejected");
-        fail("Main Admin password verification failed. Start Authenticator verification again.", 403);
+        fail("Moderation verification password was rejected. Enter a new Authenticator code.", 403, "password_rejected");
       }
-      await audit(admin, action, "password_verified");
     }
     const { data, error } = await db.rpc("moderation_command", {
       p_admin: admin.id,
       p_session: admin.security_session_id,
+      p_auth_user: admin.supabase_user_id,
+      p_device: admin.trusted_device_id,
       p_action: action,
-      p_generation: input.generation,
-      p_proof: proofHash,
+      p_generation: generation,
+      p_claim: claim,
+      p_password_version: passwordVersion,
     });
-    if (error) {
-      await audit(admin, action, "command_rejected");
-      fail(
-        "Command rejected: state changed, session expired or verification was already used. Refresh and try again.",
-        409,
-      );
+    if (error || !data) {
+      await audit(admin, action, "command_error");
+      fail("Could not confirm the command. Refresh the dashboard before retrying.", 503);
     }
-    return json({ ok: true, ...data });
+    if (!data.accepted) {
+      switch (data.reason) {
+        case "permission_denied":
+          fail("Your moderation permission, device or session changed. Sign in again.", 403);
+        case "proof_expired":
+          fail("Verification expired. Enter a new Authenticator code.", 403, "proof_rejected");
+        case "password_changed":
+          fail("The moderation verification password changed. Start verification again.", 403, "password_rejected");
+        default:
+          fail("Service state changed. Review the updated dashboard before trying again.", 409, "revision_changed");
+      }
+    }
+    return json({ ok: true, generation: data.generation });
   } catch (error) {
     return errorResponse(error);
   }
 }
-

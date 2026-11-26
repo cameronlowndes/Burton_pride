@@ -1,5 +1,7 @@
 import { requireSecureAdmin, ModerationAccessError } from "@/lib/moderation/access";
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
+import { MODERATION_PERMISSION_KEYS, moderationPermissionProblem } from "@/lib/moderation/permissions";
+import { audit, body as readModerationBody, errorResponse, fail, json, sameOrigin } from "@/lib/moderation/server";
 
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 
@@ -253,6 +255,8 @@ const ADMIN_SELECT = `
   updated_at
 `;
 
+const moderationKeys = new Set<string>(MODERATION_PERMISSION_KEYS);
+
 function createPermissionMap(
   enabledKeys: readonly string[],
 ): PermissionMap {
@@ -424,7 +428,7 @@ function cleanPermissions(
   };
 
   for (const key of ALL_PERMISSION_KEYS) {
-    if (typeof incoming[key] === "boolean") {
+    if (!moderationKeys.has(key) && typeof incoming[key] === "boolean") {
       cleaned[key] = incoming[key] === true;
     }
   }
@@ -582,14 +586,25 @@ async function linkSupabaseUserIfNeeded(
   return authUser.id;
 }
 
+async function loadModerationGrants(adminId: string) {
+  const { data, error } = await supabaseAdmin.rpc("moderation_relational_grants", { p_admin: adminId });
+  if (error || !Array.isArray(data)) throw new Error("SECURITY_UNAVAILABLE");
+  return data.filter((key) => moderationKeys.has(key));
+}
+
 async function buildAdminResponse(
   admin: AdminUserRow,
 ) {
   const supabaseUserId =
     await linkSupabaseUserIfNeeded(admin);
 
+  const grants = admin.role === "main_admin"
+    ? [...MODERATION_PERMISSION_KEYS]
+    : await loadModerationGrants(admin.id);
+
   return {
     id: admin.id,
+    moderationPermissions: grants,
     supabase_user_id: supabaseUserId,
     email: admin.email,
     full_name: admin.full_name,
@@ -652,6 +667,9 @@ async function ensureMainAdminSafety({
   nextRole: AdminRole;
   nextIsActive: boolean;
 }) {
+  if (currentAdmin.role !== "main_admin" && (targetAdmin.role === "main_admin" || nextRole === "main_admin")) {
+    throw new Error("ACCESS_DENIED");
+  }
   if (
     currentAdmin.id === targetAdmin.id &&
     nextIsActive === false
@@ -769,6 +787,7 @@ export async function POST(request: Request) {
       body.fullName ?? body.full_name,
     );
     const role = cleanRole(body.role);
+    if (role === "main_admin" && currentAdmin.role !== "main_admin") throw new Error("ACCESS_DENIED");
     const permissions = cleanPermissions(
       body.permissions,
       role,
@@ -1090,3 +1109,39 @@ export async function PATCH(request: Request) {
   }
 }
 
+
+export async function PUT(request: NextRequest) {
+  try {
+    sameOrigin(request);
+    const admin = await requireSecureAdmin();
+    if (admin.role !== "main_admin") {
+      await audit(admin, "delegated_grants", "permission_denied");
+      fail("Main Admin access is required to change moderation permissions.", 403);
+    }
+    const { id, moderationPermissions } = await readModerationBody(request);
+    if (typeof id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ||
+        !Array.isArray(moderationPermissions) ||
+        !moderationPermissions.every((key) => typeof key === "string" && moderationKeys.has(key))) {
+      fail("Invalid moderation permission selection.");
+    }
+    const problem = moderationPermissionProblem(moderationPermissions);
+    if (problem) fail(problem);
+    const { data, error } = await supabaseAdmin.rpc("moderation_set_delegated_grants", {
+      p_admin: admin.id,
+      p_session: admin.security_session_id,
+      p_target: id,
+      p_keys: [...new Set(moderationPermissions)],
+    });
+    if (error) {
+      await audit(admin, "delegated_grants", "update_error");
+      fail("The moderation permission update could not be confirmed.", 503);
+    }
+    if (!data) {
+      await audit(admin, "delegated_grants", "update_rejected");
+      fail("The account or your permissions changed. Refresh Admin Users before trying again.", 409);
+    }
+    return json({ ok: true });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

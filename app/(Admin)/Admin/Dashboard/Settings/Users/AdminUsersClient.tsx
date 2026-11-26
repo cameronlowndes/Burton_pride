@@ -23,6 +23,11 @@ import {
   X,
 } from "lucide-react";
 
+import {
+  MODERATION_PERMISSION_DEFINITIONS,
+  toggleModerationSelection,
+} from "@/lib/moderation/permissions";
+
 type AdminRole = "main_admin" | "admin" | "editor";
 
 type AdminUser = {
@@ -35,6 +40,7 @@ type AdminUser = {
   created_at: string | null;
   updated_at: string | null;
   permissions?: string[];
+  moderationPermissions?: string[];
   two_factor_required?: boolean | null;
   two_factor_enabled?: boolean | null;
   two_factor_email_enabled?: boolean | null;
@@ -91,16 +97,6 @@ const roleOptions: {
 ];
 
 const permissionGroups: PermissionGroup[] = [
-  {
-    title: "Social Media Moderation",
-    description: "Viewing is required alongside each action permission. Policy approval and manual captures remain Main Admin only.",
-    permissions: [
-      { key: "moderation:view", label: "View moderation", description: "Read moderation screens, captured comments, evidence and service status." },
-      { key: "moderation:review", label: "Review moderation", description: "Record human reviews and attach screenshots; also requires View moderation." },
-      { key: "moderation:control", label: "Control moderation", description: "Run service commands and connection tests; also requires View moderation." },
-      { key: "moderation:export", label: "Export evidence", description: "Download text, Word and image evidence; also requires View moderation." },
-    ],
-  },
   {
     title: "Admin Portal",
     description: "Core portal access, dashboard and admin account management.",
@@ -790,6 +786,61 @@ function formatDate(value: string | null) {
     month: "short",
     year: "numeric",
   });
+}
+
+function ModerationPermissionEditor({ admin, onSave }: { admin: AdminUser; onSave: (keys: string[]) => void }) {
+  const [selected, setSelected] = useState(admin.moderationPermissions ?? []);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState("");
+  const save = async () => {
+    setSaving(true);
+    setStatus("");
+    try {
+      const response = await fetch("/api/admin/settings/users", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: admin.id, moderationPermissions: selected }),
+      });
+      const data = await readJsonResponse(response);
+      if (!response.ok || !data.ok) {
+        throw new Error(buildSafeApiError(response, data, "Could not save moderation permissions."));
+      }
+      onSave(selected);
+      setStatus("Moderation permissions saved.");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not save moderation permissions.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <fieldset disabled={saving} className="space-y-3 rounded-2xl border border-purple-300/25 bg-purple-500/10 p-4">
+      <legend className="px-2 text-sm font-bold text-white">Social Media Moderation</legend>
+      {MODERATION_PERMISSION_DEFINITIONS.map(({ key, label, description }) => (
+        <label key={key} className="flex items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1 accent-purple-400"
+            checked={selected.includes(key)}
+            onChange={() => {
+              setStatus("");
+              setSelected((keys) => toggleModerationSelection(keys, key));
+            }}
+          />
+          <span><strong className="block">{label}</strong><span className="text-white/70">{description}</span></span>
+        </label>
+      ))}
+      <button
+        type="button"
+        onClick={() => void save()}
+        className="rounded-xl bg-purple-500 px-4 py-2 text-xs font-bold text-white hover:bg-purple-400"
+      >
+        {saving ? "Saving…" : "Save moderation permissions"}
+      </button>
+      {status && <p role="status" className="text-sm text-white/80">{status}</p>}
+    </fieldset>
+  );
 }
 
 export default function AdminUsersClient() {
@@ -1810,6 +1861,15 @@ export default function AdminUsersClient() {
                                 />
                               </div>
                             ) : null}
+
+                            {admin.role !== "main_admin" && (
+                              <ModerationPermissionEditor
+                                admin={admin}
+                                onSave={(keys) => setAdmins((current) => current.map((item) =>
+                                  item.id === admin.id ? { ...item, moderationPermissions: keys } : item,
+                                ))}
+                              />
+                            )}
 
                             {renderPermissionGroups({
                               roleValue: admin.role,

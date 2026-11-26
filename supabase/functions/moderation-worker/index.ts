@@ -3,8 +3,8 @@ import {
   classify,
   hasPageFeedSubscription,
   validPolicy,
-  type Decision,
   type Platform,
+  type Policy,
 } from "../_shared/moderation";
 declare const Deno: {
   env: { get(name: string): string | undefined };
@@ -130,27 +130,16 @@ async function connection(platform: Platform) {
     };
   }
 }
-function reviewDecision(content: string, version: number, configuredPolicy: unknown): Decision {
-  const normal = content.normalize("NFKC").toLocaleLowerCase("en-GB");
-  const configured = validPolicy(configuredPolicy) ? classify(content, configuredPolicy) : null;
-  const categories = new Set(configured?.categories ?? []);
-  if (/\b(?:i|we)\s+(?:will|shall|am going to|are going to)\s+(?:kill|shoot|stab|attack|hurt)\b|\b(?:kill|shoot|stab|attack)\s+(?:all|every)\b/.test(normal)) {
-    categories.add("threat");
-  }
-  if (/\b(?:kill yourself|go kill yourself|take your own life)\b/.test(normal)) {
-    categories.add("abuse");
-  }
-  const flagged = categories.size > 0;
-  return {
-    decision: flagged ? "review" : "allow",
-    categories: [...categories],
-    policyVersion: String(version),
-    reason: flagged
-      ? "Possible policy breach. An authorised moderator must assess context and severity."
-      : "No review signal matched. This is not a comprehensive safety assessment.",
-    actionStatus: flagged ? "review" : "none",
-  };
+type ApprovedPolicy = Policy & { id: string };
+
+function boundPolicy(snapshot: unknown, approvedId: unknown): ApprovedPolicy | null {
+  if (typeof approvedId !== "string" || !validPolicy(snapshot)
+      || !("id" in snapshot) || snapshot.id !== approvedId
+      || !/^[1-9][0-9]*$/.test(snapshot.version)
+      || snapshot.rules.some((rule) => rule.action !== "review")) return null;
+  return { ...snapshot, id: approvedId };
 }
+
 Deno.serve(async (request) => {
   if (request.method !== "POST")
     return new Response("Method not allowed", { status: 405 });
@@ -168,20 +157,16 @@ Deno.serve(async (request) => {
     const state = await rpc("begin", { p_lease: lease });
     if (!state) return Response.json({ skipped: true });
     const started = Date.now();
-    const [connections, policies] = await Promise.all([
-      Promise.all([connection("facebook"), connection("instagram")]),
-      db("moderation_policy_versions?select=version&approved_at=not.is.null&order=version.desc&limit=1", undefined, "GET"),
-    ]);
-    const policy = policies?.[0];
-    const policyApproved = Number.isSafeInteger(policy?.version) && policy.version > 0;
+    const connections = await Promise.all([connection("facebook"), connection("instagram")]);
+    const policy = boundPolicy(state.policy, state.approved_policy_id);
     const ready = await rpc("ready", {
       p_lease: lease,
       p_generation: state.generation,
       p_connections: connections,
-      p_policy_valid: policyApproved,
+      p_policy_valid: policy !== null,
     });
     let processed = 0;
-    if (ready && policyApproved) {
+    if (ready && policy) {
       // Stop claiming before the 55s lease expires; each job is bounded to <20s.
       while (Date.now() - started < 23000 && processed < 5) {
         const job = await rpc("claim", {
@@ -194,7 +179,7 @@ Deno.serve(async (request) => {
             throw new Error(
               "Job account no longer matches the configured account",
             );
-          const decision = reviewDecision(job.content, policy.version, state.policy);
+          const decision = { ...classify(job.content, policy), policyId: policy.id };
           await rpc("finish", {
             p_lease: lease,
             p_job: job.id,

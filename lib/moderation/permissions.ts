@@ -4,7 +4,7 @@ export type ModerationPermission = typeof MODERATION_PERMISSION_KEYS[number];
 export const MODERATION_PERMISSION_DEFINITIONS = [
   { key: "moderation:view", label: "View moderation", description: "Read moderation screens, captured comments, evidence and service status." },
   { key: "moderation:review", label: "Review moderation", description: "Record standard human reviews and attach screenshots. Requires View moderation." },
-  { key: "moderation:control", label: "Control moderation", description: "Run service commands and connection tests. Requires View moderation; protected commands also require Authenticator and the verification password.", dangerous: true },
+  { key: "moderation:control", label: "Control moderation", description: "Run service commands and connection tests. Requires View moderation; stop, restart and maintenance refresh also require your Authenticator and the shared moderation verification password.", dangerous: true },
   { key: "moderation:export", label: "Export evidence", description: "Download text, Word and image evidence. Requires View moderation." },
 ] as const;
 
@@ -13,6 +13,7 @@ export const MODERATION_OPERATIONS = {
   reviewComment: { permission: "moderation:review", mainOnly: false },
   attachEvidence: { permission: "moderation:review", mainOnly: false },
   serviceControl: { permission: "moderation:control", mainOnly: false },
+  manageControlPassword: { permission: "moderation:control", mainOnly: true },
   verifyControl: { permission: "moderation:control", mainOnly: false },
   checkConnection: { permission: "moderation:control", mainOnly: false },
   exportEvidence: { permission: "moderation:export", mainOnly: false },

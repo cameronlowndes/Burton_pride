@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function access() {
   const actor = await optionalModeration();
-  return actor ? { id: actor.id, canManage: canModerationOperation(actor, "managePolicy") } : null;
+  return actor ? { canManage: canModerationOperation(actor, "managePolicy") } : null;
 }
 async function manager() {
   return requireModerationOperationScreen("managePolicy");
@@ -36,17 +36,17 @@ async function uploadTerms(formData: FormData) {
   }
   if (!body.trim() || body.includes("\0")) redirect(PATH + "?result=invalid");
 
-  const { error } = await supabaseAdmin.from(TABLE).insert({
+  const { data, error } = await supabaseAdmin.from(TABLE).insert({
     file_name: file.name,
     body,
     uploaded_by: actor.id,
-  });
-  if (error) {
-    console.error("Moderation policy upload failed", error.code);
+  }).select("id").single();
+  if (error || !data) {
+    console.error("Moderation policy upload failed", error?.code);
     redirect(PATH + "?result=failed");
   }
   revalidatePath(PATH);
-  redirect(PATH + "?result=uploaded");
+  redirect(PATH + "?result=uploaded&version=" + data.id);
 }
 
 async function approveTerms(formData: FormData) {
@@ -63,7 +63,7 @@ async function approveTerms(formData: FormData) {
     console.error("Moderation policy approval failed", error.code);
     redirect(PATH + "?result=failed");
   }
-  if (data !== true) redirect(PATH + "?result=stale");
+  if (data !== true) redirect(PATH + "?result=stale&version=" + id);
   revalidatePath(PATH);
   redirect(PATH + "?result=approved");
 }
@@ -75,15 +75,25 @@ type PolicyVersion = {
   uploaded_at: string;
   approved_at: string | null;
   body?: string;
+  executable_rules?: PolicyRule[] | null;
 };
+
+type PolicyRule = { category: string; phrase: string; action: "review" };
+
+function proseWithoutRuleBlock(body: string) {
+  const lines = body.split(/\r\n?|\n/);
+  const first = lines.indexOf("BEGIN MODERATION RULES");
+  const last = lines.indexOf("END MODERATION RULES");
+  return first < 0 || last < first ? body : [...lines.slice(0, first), ...lines.slice(last + 1)].join("\n");
+}
 
 const messages: Record<string, string> = {
   uploaded: "New draft uploaded and ready for review.",
-  approved: "Terms approved.",
+  approved: "Policy approved and activated. The worker will load this version on its next check.",
   forbidden: "Only a main admin can upload or approve terms.",
   invalid: "Choose a non-empty UTF-8 .txt or .md file up to 256 KB, or reload the policy before approving.",
   failed: "The change could not be saved. Refresh and check the version history before retrying.",
-  stale: "That draft has already been approved or a newer draft is available. Review the latest version.",
+  stale: "Review the latest draft. Approval requires a valid rules block and an active Main Admin account.",
 };
 
 const date = new Intl.DateTimeFormat("en-GB", {
@@ -99,26 +109,25 @@ export default async function TermsPage({ searchParams }: {
   if (!actor) return <main className="p-6"><h1>Admin sign-in required</h1></main>;
 
   const params = await searchParams;
-  const [history, approved] = await Promise.all([
+  const [history, active, lastApproved] = await Promise.all([
     supabaseAdmin.from(TABLE).select(METADATA).order("version", { ascending: false }).limit(50),
+    supabaseAdmin.rpc("moderation_active_policy").maybeSingle(),
     supabaseAdmin.from(TABLE).select(METADATA).not("approved_at", "is", null)
       .order("version", { ascending: false }).limit(1).maybeSingle(),
   ]);
-  if (history.error || approved.error) throw new Error("Could not load policy versions.");
+  if (history.error || active.error || lastApproved.error) throw new Error("Could not load policy versions.");
 
   const latest = history.data[0] as PolicyVersion | undefined;
+  const current = active.data as Pick<PolicyVersion, "id" | "version" | "approved_at"> | null;
   const selectedId = typeof params.version === "string" && UUID.test(params.version)
-    ? params.version : latest?.id;
+    ? params.version : current?.id ?? latest?.id;
   const selected = selectedId
-    ? await supabaseAdmin.from(TABLE).select(METADATA + ",body").eq("id", selectedId).maybeSingle()
+    ? await supabaseAdmin.from(TABLE).select(METADATA + ",body,executable_rules").eq("id", selectedId).maybeSingle()
     : null;
   if (selected && selected.error) throw new Error("Could not load the selected policy.");
 
   const policy: PolicyVersion | null = selected && selected.data && !selected.error
     ? (selected.data as unknown as PolicyVersion)
-    : null;
-  const current: PolicyVersion | null = approved.data && !approved.error
-    ? (approved.data as unknown as PolicyVersion)
     : null;
   const message = typeof params.result === "string" && Object.prototype.hasOwnProperty.call(messages, params.result)
     ? messages[params.result] : null;
@@ -129,9 +138,12 @@ export default async function TermsPage({ searchParams }: {
         <p className="text-sm text-white/70">Social Media Moderation</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight sm:text-4xl">Terms and moderation policy</h1>
         <p className="mt-2 text-white/80">
-          {current ? <>Current approved terms <a className="underline" href={PATH + "?version=" + current.id}>Version {current.version}</a></>
-            : "Awaiting approval. There are no approved terms yet."}
+          {current ? <>Active approved policy <a className="underline" href={PATH + "?version=" + current.id}>Version {current.version}</a></>
+            : "No executable policy is active. Approve a draft with review rules to activate one."}
         </p>
+        {!current && lastApproved.data && <p className="mt-2 text-sm text-white/75">
+          Last approved document <a className="underline" href={PATH + "?version=" + lastApproved.data.id}>Version {lastApproved.data.version}</a>
+        </p>}
       </header>
       {message && <p role="status" className={panel}>{message}</p>}
 
@@ -142,12 +154,32 @@ export default async function TermsPage({ searchParams }: {
             {policy.approved_at ? (current?.id === policy.id ? "Approved" : "Previously approved")
               : latest?.id === policy.id ? "Awaiting approval" : "Superseded draft"} · {policy.file_name}
           </p>
-          <PolicyText body={policy.body ?? ""} markdown={/\.md$/i.test(policy.file_name)} />
+          <PolicyText
+            body={policy.executable_rules ? proseWithoutRuleBlock(policy.body ?? "") : policy.body ?? ""}
+            markdown={/\.md$/i.test(policy.file_name)}
+          />
+          {policy.executable_rules && (
+            <div className="mt-6 border-t border-white/15 pt-4">
+              <h3 className="font-semibold">Executable review rules</h3>
+              <p className="mt-2 text-sm text-white/75">
+                Phrase matches go to human review. The worker also flags direct threats and language urging self-harm for review.
+              </p>
+              <ul className="mt-3 list-disc space-y-1 pl-6">
+                {policy.executable_rules.map((rule, index) => (
+                  <li key={index}><span className="capitalize">{rule.category}</span> · {rule.phrase}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {actor.canManage && policy.id === latest?.id && !policy.approved_at && (
-            <form action={approveTerms} className="mt-6">
-              <input type="hidden" name="id" value={policy.id} />
-              <button className={button}>Approve terms</button>
-            </form>
+            policy.executable_rules ? (
+              <form action={approveTerms} className="mt-6">
+                <input type="hidden" name="id" value={policy.id} />
+                <button className={button}>Approve and activate version {policy.version}</button>
+              </form>
+            ) : (
+              <p className="mt-6 text-sm text-amber-200">Upload a new draft with a valid rules block to approve an executable policy.</p>
+            )
           )}
         </> : <p>{selectedId ? "That version could not be found." : "No terms have been uploaded."}</p>}
       </section>
@@ -158,7 +190,13 @@ export default async function TermsPage({ searchParams }: {
           <p id="upload-help" className="mt-1 text-sm text-white/75">
             Upload a UTF-8 .txt or .md file up to 256 KB. It becomes a draft. The current approved version stays in effect until the new draft is approved.
           </p>
-          <p className="mt-2 text-sm text-white/75">Use # for headings, - for bullets and a blank line between paragraphs. The same page styling applies to every version.</p>
+          <p className="mt-2 text-sm text-white/75">
+            Include one rules block with 1 to 200 rules, one per line. Use hate, harassment, threat, spam or abuse
+            as the category and a phrase of 3 to 200 characters.
+          </p>
+          <pre className="mt-2 overflow-auto rounded-lg bg-black/30 p-3 text-sm">{
+            "BEGIN MODERATION RULES\nspam | example promotional phrase\nEND MODERATION RULES"
+          }</pre>
           <form action={uploadTerms} className="mt-4 flex flex-wrap items-center gap-3">
             <label htmlFor="terms" className="sr-only">Choose terms file</label>
             <input id="terms" name="terms" type="file" accept=".txt,.md" required aria-describedby="upload-help" />
@@ -176,6 +214,7 @@ export default async function TermsPage({ searchParams }: {
               {" · "}{date.format(new Date(item.uploaded_at))}
               {" · "}{item.approved_at ? "Approved " + date.format(new Date(item.approved_at))
                 : item.id === latest?.id ? "Awaiting approval" : "Superseded draft"}
+              {item.id === current?.id && " · Active"}
             </li>
           ))}
         </ul>
