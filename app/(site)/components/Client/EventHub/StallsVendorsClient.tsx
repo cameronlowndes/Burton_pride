@@ -456,7 +456,7 @@ export default function StallsVendorsClient() {
       form.applicationType === "charity" ||
       form.applicationType === "cic"
     ) {
-      return 0;
+      return 500;
     }
 
     if (
@@ -857,11 +857,11 @@ export default function StallsVendorsClient() {
                 />
                 <HeroInfo
                   title="Charities"
-                  text="Free places with proof of registration."
+                  text="£5 pitches with proof of registration."
                 />
                 <HeroInfo
                   title="Community Interest Companies"
-                  text="Free places for verified C.I.C.s."
+                  text="£5 pitches for verified C.I.C.s."
                 />
               </div>
 
@@ -898,9 +898,9 @@ export default function StallsVendorsClient() {
               <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200 dark:border-white/10">
                 <PriceRow label="Standard stall" price="£25" />
                 <PriceRow label="Double pitch" price="£55" />
-                <PriceRow label="Food vendor" price="£95" />
-                <PriceRow label="Charity" price="Free" />
-                <PriceRow label="C.I.C." price="Free" last />
+                <PriceRow label="Food vendor" price="£100" />
+                <PriceRow label="Charity" price="£5" />
+                <PriceRow label="C.I.C." price="£5" last />
               </div>
 
               <div className="mt-5 rounded-2xl bg-slate-100 p-4 text-sm font-medium leading-6 text-slate-700 dark:bg-white/[0.06] dark:text-white/65">
@@ -917,6 +917,8 @@ export default function StallsVendorsClient() {
               >
                 Start your application
               </button>
+
+              <TermsPageLink eventId={activeEvent?.id} />
             </div>
           </div>
         </header>
@@ -1073,7 +1075,7 @@ export default function StallsVendorsClient() {
                       "charity"
                     }
                     title="Registered charity"
-                    price="Free"
+                    price="£5"
                     description="Proof of registered charity status is required."
                     onClick={() =>
                       selectApplicationType(
@@ -1088,7 +1090,7 @@ export default function StallsVendorsClient() {
                       "cic"
                     }
                     title="Community Interest Company"
-                    price="Free"
+                    price="£5"
                     description="Proof of C.I.C. status is required."
                     onClick={() =>
                       selectApplicationType(
@@ -1671,7 +1673,7 @@ export default function StallsVendorsClient() {
                     <HeartHandshake className="h-6 w-6" />
                   }
                   title="Charity or C.I.C. evidence"
-                  description="Free pitches require evidence of your organisation status."
+                  description="Charity and C.I.C. pitches cost £5 and require evidence of your organisation status."
                 />
 
                 <div className="mt-6 space-y-5">
@@ -1789,6 +1791,8 @@ export default function StallsVendorsClient() {
               />
 
               <div className="mt-6 space-y-4">
+                <TermsPageLink eventId={form.eventId} />
+
                 <ApplicationFormTermsSection
                   eventId={form.eventId}
                   applicationType={form.applicationType}
@@ -2047,8 +2051,8 @@ export default function StallsVendorsClient() {
 
                 <ApplicationPickerCard
                   title="Registered charity"
-                  price="Free"
-                  description="A free pitch with proof of registered charity status."
+                  price="£5"
+                  description="A £5 pitch with proof of registered charity status."
                   icon={
                     <HeartHandshake className="h-7 w-7" />
                   }
@@ -2059,8 +2063,8 @@ export default function StallsVendorsClient() {
 
                 <ApplicationPickerCard
                   title="Community Interest Company"
-                  price="Free"
-                  description="A free pitch for a verified Community Interest Company."
+                  price="£5"
+                  description="A £5 pitch for a verified Community Interest Company."
                   icon={
                     <Building2 className="h-7 w-7" />
                   }
@@ -2542,5 +2546,27 @@ function DocumentUpload({
         </span>
       ) : null}
     </label>
+  );
+}
+function TermsPageLink({ eventId }: { eventId?: string }) {
+  if (!eventId) {
+    return null;
+  }
+
+  return (
+    <a
+      href={`/BurtonPride2027/terms/${encodeURIComponent(eventId)}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-center text-sm font-bold text-slate-800 shadow-sm transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-purple-500/30 dark:border-white/20 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.1]"
+    >
+      <FileCheck2 aria-hidden="true" className="h-5 w-5 shrink-0" />
+      <span>
+        Read terms and conditions
+        <span className="mt-0.5 block text-xs font-medium">
+          Opens in a new tab
+        </span>
+      </span>
+    </a>
   );
 }

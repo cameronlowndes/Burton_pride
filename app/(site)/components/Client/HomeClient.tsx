@@ -420,6 +420,13 @@ export default function HomeClient() {
             </Link>
 
             <Link
+              href="/BurtonPride2027"
+              className={`${primaryButtonClass} bg-yellow-300 text-purple-950 hover:bg-white`}
+            >
+              Book a stall at Burton Pride 2027
+            </Link>
+
+            <Link
               href="#get-involved"
               className={`
                 ${secondaryButtonClass}
@@ -1199,6 +1206,22 @@ export default function HomeClient() {
               <div className="mx-auto mt-4 max-w-2xl rounded-2xl border border-yellow-300/30 bg-yellow-300/10 px-4 py-3 text-sm font-bold leading-6 text-yellow-100">
                 Burton Pride lotteries are strictly <strong>18+ only</strong>. No person under
                 18 may enter, buy a ticket or have a ticket purchased on their behalf.
+              </div>
+            </div>
+
+            <div className={`${glassCardClass} mb-5 p-5 text-center sm:p-7`}>
+              <h3 className="text-2xl font-black">Burton Pride 2027 stall bookings</h3>
+              <p className="mx-auto mt-3 max-w-2xl text-base leading-7 text-white/90">
+                Apply for a stall, food vendor, charity or C.I.C. pitch at our main event.
+                All applications are reviewed before a place is confirmed.
+              </p>
+              <div className="mt-5">
+                <Link
+                  href="/BurtonPride2027"
+                  className={`${primaryButtonClass} bg-yellow-300 text-purple-950 hover:bg-white`}
+                >
+                  Open the 2027 booking form
+                </Link>
               </div>
             </div>
 
