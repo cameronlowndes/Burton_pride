@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import ApplicationsHub from "../../components/event-hub/ApplicationHub";
 
@@ -15,5 +16,14 @@ export const metadata: Metadata = {
 };
 
 export default function ApplicationsHubPage() {
-  return <ApplicationsHub />;
+  return (
+    <>
+      <div className="px-4 pt-4 sm:px-6">
+        <Link href="/Admin/EventHub/ApplicationBuilder" className="inline-flex rounded-lg border border-slate-500 px-3 py-2 text-sm font-semibold text-white hover:bg-slate-800">
+          Open Application Builder
+        </Link>
+      </div>
+      <ApplicationsHub />
+    </>
+  );
 }
