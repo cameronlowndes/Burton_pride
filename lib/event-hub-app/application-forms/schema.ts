@@ -29,9 +29,13 @@ const fieldSchema = z.strictObject({
 });
 
 export const formDefinitionSchema = z.strictObject({
+  kind: z.literal("stalls_vendors").optional(),
   title: z.string().trim().min(1, "Enter a form title.").max(120),
   description: z.string().trim().max(2000),
   fields: z.array(fieldSchema).max(maxFields),
+}).refine(({ kind, fields }) => !kind || fields.length === 0, {
+  message: "The stalls and vendors template uses the built-in booking questions.",
+  path: ["fields"],
 }).refine(({ fields }) => new Set(fields.map(({ id }) => id)).size === fields.length, {
   message: "Each question must have a different ID.",
   path: ["fields"],
@@ -48,6 +52,13 @@ export const submissionSchema = z.strictObject({
   website: z.string().max(200),
   answers: z.record(idSchema, z.union([z.string().max(3000), z.boolean()])),
 });
+
+export const bookingSourceSchema = z.strictObject({
+  id: idSchema,
+  version: z.number().int().positive().max(2147483647),
+});
+
+export type BookingSource = z.infer<typeof bookingSourceSchema>;
 
 export type FormDefinition = z.infer<typeof formDefinitionSchema>;
 export type FormField = z.infer<typeof fieldSchema>;

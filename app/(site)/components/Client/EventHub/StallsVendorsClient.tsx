@@ -28,23 +28,23 @@ import {
 
 import {
   useEffect,
-  useMemo,
+  useId,
+  useRef,
   useState,
 } from "react";
 
 import { createPortal } from "react-dom";
 
+import type { BookingSource } from "@/lib/event-hub-app/application-forms/schema";
+import { calculateVendorFee, type VendorApplicationType as ApplicationType, type VendorPitchType as PitchType } from "@/lib/event-hub-app/event-vendors/types";
 import ApplicationFormTermsSection from "./ApplicationFormTermsSection";
 
-type ApplicationType =
-  | "stallholder"
-  | "food_vendor"
-  | "charity"
-  | "cic";
-
-type PitchType =
-  | "standard"
-  | "double";
+type BookingEmbed = {
+  eventId: string;
+  title: string;
+  description: string;
+  source?: BookingSource;
+};
 
 type ActiveEvent = {
   id: string;
@@ -304,15 +304,20 @@ function formatEventDate(value: string | null) {
   }).format(date);
 }
 
-export default function StallsVendorsClient() {
-  const [form, setForm] =
-    useState<FormState>(initialForm);
+export default function StallsVendorsClient({ booking }: { booking?: BookingEmbed }) {
+  const bookingEventId = booking?.eventId;
+  const preview = Boolean(booking && !booking.source);
+  const dialogId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const launchRef = useRef<HTMLButtonElement>(null);
+  const submitPending = useRef(false);
+  const [form, setForm] = useState<FormState>(() => ({ ...initialForm, eventId: bookingEventId ?? "" }));
 
   const [activeEvent, setActiveEvent] =
     useState<ActiveEvent | null>(null);
 
   const [loadingEvent, setLoadingEvent] =
-    useState(true);
+    useState(!bookingEventId);
 
   const [submitting, setSubmitting] =
     useState(false);
@@ -336,6 +341,7 @@ export default function StallsVendorsClient() {
     useState(false);
 
   useEffect(() => {
+    if (bookingEventId) return;
     let cancelled = false;
 
     async function loadActiveEvent() {
@@ -404,7 +410,7 @@ export default function StallsVendorsClient() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [bookingEventId]);
 
   useEffect(() => {
     if (
@@ -419,59 +425,48 @@ export default function StallsVendorsClient() {
 
     document.body.style.overflow = "hidden";
 
-    function handleEscape(event: KeyboardEvent) {
-      if (event.key !== "Escape") {
+    const previousFocus = document.activeElement;
+    dialogRef.current?.focus();
+
+    function handleDialogKeys(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        if (applicationFormOpen) setApplicationFormOpen(false);
+        else setApplicationPickerOpen(false);
         return;
       }
+      if (event.key !== "Tab") return;
 
-      if (applicationFormOpen) {
-        setApplicationFormOpen(false);
-        return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+      )).filter((element) => element.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls.at(-1);
+      const focused = document.activeElement;
+      if (!first || !last) event.preventDefault();
+      else if (event.shiftKey && (focused === first || focused === dialog || !dialog.contains(focused))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (focused === last || focused === dialog || !dialog.contains(focused))) {
+        event.preventDefault();
+        first.focus();
       }
-
-      setApplicationPickerOpen(false);
     }
 
-    window.addEventListener(
-      "keydown",
-      handleEscape,
-    );
-
+    window.addEventListener("keydown", handleDialogKeys);
     return () => {
-      document.body.style.overflow =
-        originalOverflow;
-
-      window.removeEventListener(
-        "keydown",
-        handleEscape,
-      );
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener("keydown", handleDialogKeys);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected && !previousFocus.closest('[aria-modal="true"]')) {
+        previousFocus.focus();
+      } else {
+        launchRef.current?.focus();
+      }
     };
-  }, [
-    applicationPickerOpen,
-    applicationFormOpen,
-  ]);
+  }, [applicationPickerOpen, applicationFormOpen]);
 
-  const feePence = useMemo(() => {
-    if (
-      form.applicationType === "charity" ||
-      form.applicationType === "cic"
-    ) {
-      return 500;
-    }
-
-    if (
-      form.applicationType === "food_vendor"
-    ) {
-      return 9500;
-    }
-
-    return form.pitchType === "double"
-      ? 5500
-      : 2500;
-  }, [
-    form.applicationType,
-    form.pitchType,
-  ]);
+  const feePence = calculateVendorFee(form.applicationType, form.pitchType);
 
   const isCommunityOrganisation =
     form.applicationType === "charity" ||
@@ -518,6 +513,7 @@ export default function StallsVendorsClient() {
           : "standard",
       termsAccepted: false,
       termsId: "",
+      charityOrCicProofPath: current.applicationType === applicationType ? current.charityOrCicProofPath : "",
     }));
 
     setError("");
@@ -534,6 +530,7 @@ export default function StallsVendorsClient() {
       pitchType,
       termsAccepted: false,
       termsId: "",
+      charityOrCicProofPath: current.applicationType === applicationType ? current.charityOrCicProofPath : "",
     }));
 
     setError("");
@@ -563,6 +560,12 @@ export default function StallsVendorsClient() {
       return;
     }
 
+    if (preview) {
+      updateField(field, "preview");
+      event.target.value = "";
+      return;
+    }
+
     setUploadingField(field);
     setError("");
 
@@ -570,6 +573,11 @@ export default function StallsVendorsClient() {
       const body = new FormData();
 
       body.append("file", file);
+      if (booking?.source) {
+        body.append("builderFormId", booking.source.id);
+        body.append("builderFormVersion", String(booking.source.version));
+        body.append("builderEventId", form.eventId);
+      }
       body.append(
         "documentType",
         documentType,
@@ -621,7 +629,7 @@ export default function StallsVendorsClient() {
 
     setForm({
       ...initialForm,
-      eventId: activeEvent?.id || "",
+      eventId: bookingEventId ?? activeEvent?.id ?? "",
     });
 
     window.scrollTo({
@@ -634,6 +642,12 @@ export default function StallsVendorsClient() {
     event: FormEvent<HTMLFormElement>,
   ) {
     event.preventDefault();
+    if (preview) {
+      setError("Preview complete. No booking was sent.");
+      dialogRef.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (submitPending.current) return;
 
     if (!form.eventId) {
       setError(
@@ -673,6 +687,7 @@ export default function StallsVendorsClient() {
       return;
     }
 
+    submitPending.current = true;
     setSubmitting(true);
     setError("");
     setFieldErrors({});
@@ -688,6 +703,20 @@ export default function StallsVendorsClient() {
           },
           body: JSON.stringify({
             ...form,
+            ...(booking?.source && {
+              builderSource: booking.source,
+              foodHygieneRating: isFoodVendor ? form.foodHygieneRating : "",
+              foodRegistrationAuthority: isFoodVendor ? form.foodRegistrationAuthority : "",
+              foodHygieneDocumentPath: isFoodVendor ? form.foodHygieneDocumentPath : "",
+              charityNumber: form.applicationType === "charity" ? form.charityNumber : "",
+              companyNumber: form.applicationType === "cic" ? form.companyNumber : "",
+              charityOrCicProofPath: isCommunityOrganisation ? form.charityOrCicProofPath : "",
+              publicLiabilityExpiryDate: form.publicLiabilityInsurance ? form.publicLiabilityExpiryDate : "",
+              publicLiabilityDocumentPath: form.publicLiabilityInsurance ? form.publicLiabilityDocumentPath : "",
+              gasSafetyDocumentPath: form.usesGas ? form.gasSafetyDocumentPath : "",
+              generatorDetails: form.usesGenerator ? form.generatorDetails : "",
+              electricityDetails: form.electricityRequired ? form.electricityDetails : "",
+            }),
             terms_id: form.termsId,
             terms_accepted: form.termsAccepted,
 
@@ -744,8 +773,17 @@ export default function StallsVendorsClient() {
           : "Your application could not be submitted.",
       );
     } finally {
+      submitPending.current = false;
       setSubmitting(false);
     }
+  }
+
+  if (successReference && booking) {
+    return <section className={sectionClass} aria-live="polite">
+      <h2 className="text-2xl font-black">Application submitted</h2>
+      <p className="mt-3">Your application is waiting for review. Keep your reference <strong>{successReference}</strong>.</p>
+      <button type="button" onClick={returnToApplications} className="mt-4 rounded-xl border px-4 py-2 font-bold">Back to applications</button>
+    </section>;
   }
 
   if (successReference) {
@@ -809,8 +847,20 @@ export default function StallsVendorsClient() {
     );
   }
 
+  const Container = booking ? "section" : "main";
   return (
-    <main className="relative min-h-screen overflow-hidden px-4 pb-24 pt-32 text-slate-950 dark:text-white sm:px-6 sm:pt-36 lg:px-8">
+    <Container className={booking ? sectionClass : "relative min-h-screen overflow-hidden px-4 pb-24 pt-32 text-slate-950 dark:text-white sm:px-6 sm:pt-36 lg:px-8"}>
+      {booking ? (
+        <div>
+          <h2 className="break-words text-2xl font-black">{booking.title || "Stalls & Vendors"}</h2>
+          {booking.description && <p className="mt-3 whitespace-pre-wrap break-words">{booking.description}</p>}
+          {preview && <p className="mt-3 text-sm">Preview mode. Test the options and questions without sending applications or uploading documents.</p>}
+          <button ref={launchRef} type="button" onClick={() => setApplicationPickerOpen(true)}
+            className="mt-5 rounded-xl bg-purple-800 px-5 py-3 font-bold text-white outline-offset-4 hover:bg-purple-700">
+            Start your application
+          </button>
+        </div>
+      ) : (
       <div className="relative mx-auto max-w-6xl">
         <header className="mx-auto max-w-6xl">
           <div className="text-center">
@@ -896,11 +946,11 @@ export default function StallsVendorsClient() {
               </p>
 
               <div className="mt-5 overflow-hidden rounded-2xl border border-slate-200 dark:border-white/10">
-                <PriceRow label="Standard stall" price="£25" />
-                <PriceRow label="Double pitch" price="£55" />
-                <PriceRow label="Food vendor" price="£100" />
-                <PriceRow label="Charity" price="£5" />
-                <PriceRow label="C.I.C." price="£5" last />
+                <PriceRow label="Standard stall" price={formatMoney(calculateVendorFee("stallholder", "standard"))} />
+                <PriceRow label="Double pitch" price={formatMoney(calculateVendorFee("stallholder", "double"))} />
+                <PriceRow label="Food vendor" price={formatMoney(calculateVendorFee("food_vendor", "standard"))} />
+                <PriceRow label="Charity" price={formatMoney(calculateVendorFee("charity", "standard"))} />
+                <PriceRow label="C.I.C." price={formatMoney(calculateVendorFee("cic", "standard"))} last />
               </div>
 
               <div className="mt-5 rounded-2xl bg-slate-100 p-4 text-sm font-medium leading-6 text-slate-700 dark:bg-white/[0.06] dark:text-white/65">
@@ -910,6 +960,7 @@ export default function StallsVendorsClient() {
 
               <button
                 type="button"
+                ref={launchRef}
                 onClick={() =>
                   setApplicationPickerOpen(true)
                 }
@@ -934,16 +985,19 @@ export default function StallsVendorsClient() {
 
 
       </div>
+      )}
 
         {applicationFormOpen &&
         !loadingEvent &&
-        activeEvent
+        form.eventId
           ? createPortal(
               <div
             className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-slate-950/85 p-2 backdrop-blur-md sm:p-4"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="application-form-title"
+            aria-labelledby={`${dialogId}-form-title`}
+            ref={dialogRef}
+            tabIndex={-1}
           >
             <div className="relative flex h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] w-full max-w-6xl flex-col overflow-hidden rounded-[2rem] sm:h-[calc(100dvh-2rem)] sm:max-h-[calc(100dvh-2rem)] border border-white/15 bg-slate-100 text-slate-950 shadow-2xl dark:bg-[#070b16] dark:text-white">
               <div className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur-xl dark:border-white/10 dark:bg-[#070b16]/95 sm:px-7">
@@ -955,7 +1009,7 @@ export default function StallsVendorsClient() {
                     </div>
 
                     <h2
-                      id="application-form-title"
+                      id={`${dialogId}-form-title`}
                       className="mt-2 text-2xl font-black sm:text-3xl"
                     >
                       Complete your application
@@ -1012,7 +1066,7 @@ export default function StallsVendorsClient() {
                 ) : null}
 
         {!loadingEvent &&
-        activeEvent ? (
+        form.eventId ? (
           <form
             className="space-y-6"
             onSubmit={
@@ -1039,7 +1093,7 @@ export default function StallsVendorsClient() {
                       "standard"
                     }
                     title="Standard pitch"
-                    price="£25"
+                    price={formatMoney(calculateVendorFee("stallholder", "standard"))}
                     description="One normal stall pitch."
                     onClick={() =>
                       updateField(
@@ -1055,7 +1109,7 @@ export default function StallsVendorsClient() {
                       "double"
                     }
                     title="Double pitch"
-                    price="£55"
+                    price={formatMoney(calculateVendorFee("stallholder", "double"))}
                     description="Extra space for a larger stall."
                     onClick={() =>
                       updateField(
@@ -1075,7 +1129,7 @@ export default function StallsVendorsClient() {
                       "charity"
                     }
                     title="Registered charity"
-                    price="£5"
+                    price={formatMoney(calculateVendorFee("charity", "standard"))}
                     description="Proof of registered charity status is required."
                     onClick={() =>
                       selectApplicationType(
@@ -1090,7 +1144,7 @@ export default function StallsVendorsClient() {
                       "cic"
                     }
                     title="Community Interest Company"
-                    price="£5"
+                    price={formatMoney(calculateVendorFee("cic", "standard"))}
                     description="Proof of C.I.C. status is required."
                     onClick={() =>
                       selectApplicationType(
@@ -1492,6 +1546,7 @@ export default function StallsVendorsClient() {
                     />
 
                     <DocumentUpload
+                      preview={preview}
                       label="Public liability insurance"
                       uploaded={
                         form.publicLiabilityDocumentPath !==
@@ -1557,6 +1612,7 @@ export default function StallsVendorsClient() {
                     </div>
 
                     <DocumentUpload
+                      preview={preview}
                       label="Food hygiene evidence"
                       required
                       uploaded={
@@ -1593,6 +1649,7 @@ export default function StallsVendorsClient() {
 
                 {form.usesGas ? (
                   <DocumentUpload
+                    preview={preview}
                     label="Gas safety certificate"
                     required
                     uploaded={
@@ -1642,7 +1699,13 @@ export default function StallsVendorsClient() {
                   />
                 ) : null}
 
-               
+                {booking && (
+                  <CheckboxField
+                    label="I need electricity"
+                    checked={form.electricityRequired}
+                    onChange={(checked) => updateField("electricityRequired", checked)}
+                  />
+                )}
 
                 {form.electricityRequired ? (
                   <TextAreaField
@@ -1717,6 +1780,7 @@ export default function StallsVendorsClient() {
                   )}
 
                   <DocumentUpload
+                    preview={preview}
                     label="Organisation registration evidence"
                     required
                     uploaded={
@@ -1905,9 +1969,7 @@ export default function StallsVendorsClient() {
                 disabled={
                   submitting ||
                   uploadingField !== null ||
-                  !form.termsAccepted ||
-                  !form.termsId ||
-                  !form.dataProcessingAccepted
+                  (!preview && (!form.termsAccepted || !form.termsId || !form.dataProcessingAccepted))
                 }
                 className="
                   mt-7
@@ -1949,7 +2011,7 @@ export default function StallsVendorsClient() {
                   </>
                 ) : (
                   <>
-                    Submit application
+                    {preview ? "Test application" : "Submit application"}
                     <ChevronRight className="h-5 w-5" />
                   </>
                 )}
@@ -1970,7 +2032,9 @@ export default function StallsVendorsClient() {
             className="fixed inset-0 z-[2147483647] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="application-picker-title"
+            aria-labelledby={`${dialogId}-picker-title`}
+            ref={dialogRef}
+            tabIndex={-1}
             onMouseDown={(event) => {
               if (
                 event.target === event.currentTarget
@@ -1998,7 +2062,7 @@ export default function StallsVendorsClient() {
                 </div>
 
                 <h2
-                  id="application-picker-title"
+                  id={`${dialogId}-picker-title`}
                   className="mt-4 text-3xl font-black tracking-tight sm:text-4xl"
                 >
                   What would you like to apply for?
@@ -2013,7 +2077,7 @@ export default function StallsVendorsClient() {
               <div className="mt-7 grid gap-4 sm:grid-cols-2">
                 <ApplicationPickerCard
                   title="Standard stall"
-                  price="£25"
+                  price={formatMoney(calculateVendorFee("stallholder", "standard"))}
                   description="One normal trading pitch for a business or stallholder."
                   icon={<Store className="h-7 w-7" />}
                   onClick={() =>
@@ -2026,7 +2090,7 @@ export default function StallsVendorsClient() {
 
                 <ApplicationPickerCard
                   title="Double pitch"
-                  price="£55"
+                  price={formatMoney(calculateVendorFee("stallholder", "double"))}
                   description="A larger double-width trading space."
                   icon={<Store className="h-7 w-7" />}
                   onClick={() =>
@@ -2039,7 +2103,7 @@ export default function StallsVendorsClient() {
 
                 <ApplicationPickerCard
                   title="Food vendor"
-                  price="£95"
+                  price={formatMoney(calculateVendorFee("food_vendor", "standard"))}
                   description="For businesses selling food or drink at the event."
                   icon={<Utensils className="h-7 w-7" />}
                   onClick={() =>
@@ -2051,7 +2115,7 @@ export default function StallsVendorsClient() {
 
                 <ApplicationPickerCard
                   title="Registered charity"
-                  price="£5"
+                  price={formatMoney(calculateVendorFee("charity", "standard"))}
                   description="A £5 pitch with proof of registered charity status."
                   icon={
                     <HeartHandshake className="h-7 w-7" />
@@ -2063,7 +2127,7 @@ export default function StallsVendorsClient() {
 
                 <ApplicationPickerCard
                   title="Community Interest Company"
-                  price="£5"
+                  price={formatMoney(calculateVendorFee("cic", "standard"))}
                   description="A £5 pitch for a verified Community Interest Company."
                   icon={
                     <Building2 className="h-7 w-7" />
@@ -2085,7 +2149,7 @@ export default function StallsVendorsClient() {
               document.body,
             )
           : null}
-    </main>
+    </Container>
   );
 }
 
@@ -2479,8 +2543,10 @@ function DocumentUpload({
   loading,
   onChange,
   required = false,
+  preview,
 }: {
   label: string;
+  preview: boolean;
   uploaded: boolean;
   loading: boolean;
   onChange: (
@@ -2541,8 +2607,7 @@ function DocumentUpload({
       {uploaded ? (
         <span className="mt-3 flex items-center gap-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
           <CheckCircle2 className="h-4 w-4" />
-          Document uploaded
-          successfully
+          {preview ? "Document selected for preview" : "Document uploaded successfully"}
         </span>
       ) : null}
     </label>

@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
+import { bookingAnswerLabels, isBookingDocument, type BookingResponse } from "@/lib/event-hub-app/application-forms/booking";
 import { formDefinitionSchema, idSchema } from "@/lib/event-hub-app/application-forms/schema";
 import { applicationFormsAccess, databaseError, formJson, readFormJson } from "@/lib/event-hub-app/application-forms/server";
 
@@ -44,9 +45,36 @@ export async function GET(request: NextRequest) {
   }
 
   const form = await supabaseAdmin.from("event_application_forms")
-    .select("id").eq("event_id", event.data).eq("id", formId).maybeSingle();
+    .select("id, draft").eq("event_id", event.data).eq("id", formId).maybeSingle();
   if (form.error) return databaseError(form.error, "find form");
   if (!form.data) return formJson({ error: "This form was not found for this event." }, 404);
+
+  if (form.data.draft?.kind === "stalls_vendors") {
+    const { data, error } = await supabaseAdmin.from("event_vendor_applications")
+      .select([
+        "id", "application_reference", "organisation_name", "application_type", "pitch_type", "application_status",
+        "payment_status", "fee_pence", "created_at", "builder_form_version", ...Object.keys(bookingAnswerLabels),
+      ].join(","))
+      .eq("event_id", event.data)
+      .eq("builder_form_id", formId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset.data, offset.data + responsePageSize);
+    if (error) return databaseError(error, "list booking submissions");
+
+    const bookings = (data as unknown as BookingResponse[]).slice(0, responsePageSize).map((row) => {
+      const projectUrl = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+      for (const key of Object.keys(bookingAnswerLabels) as (keyof typeof bookingAnswerLabels)[]) {
+        if (!isBookingDocument(key)) continue;
+        const field = key as "public_liability_document_url" | "food_hygiene_document_url" | "gas_safety_document_url" | "charity_or_cic_proof_url";
+        const value = row[field];
+        const prefix = projectUrl?.replace(/\/+$/, "") + "/storage/v1/object/public/event-vendor-documents/applications/";
+        if (!value || !projectUrl || !value.startsWith(prefix)) row[field] = null;
+      }
+      return row;
+    });
+    return formJson({ bookings, nextOffset: data.length > responsePageSize ? offset.data + responsePageSize : null });
+  }
 
   const { data, error } = await supabaseAdmin.from("event_application_responses")
     .select("id, form_version, form_snapshot, answers, submitted_at")
@@ -89,6 +117,8 @@ export async function POST(request: NextRequest) {
       return formJson({ error: "The event must be active and unlocked to change forms." }, 409);
     case "stale":
       return formJson({ error: "This form has changed. Copy any unsaved edits, then use Reload forms before trying again." }, 409);
+    case "kind_conflict":
+      return formJson({ error: "Create a new draft to use another form template." }, 409);
     case "not_found":
       return formJson({ error: "This form was not found for this event." }, 404);
     case "empty":

@@ -13,6 +13,7 @@ import {
   sendNewVendorApplicationEmail,
   sendVendorConfirmationEmail,
 } from "@/lib/event-hub-app/event-vendors/email";
+import { bookingSourceSchema } from "@/lib/event-hub-app/application-forms/schema";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 
 export const runtime = "nodejs";
@@ -295,6 +296,11 @@ export async function POST(
 
     const eventId =
       cleanText(body.eventId);
+
+    const bookingSource = body.builderSource === undefined ? null : bookingSourceSchema.safeParse(body.builderSource);
+    if (bookingSource && !bookingSource.success) {
+      return json({ ok: false, error: "This booking link is invalid. Open the form again and retry." }, 400);
+    }
 
     const applicationType =
       cleanApplicationType(
@@ -743,6 +749,10 @@ export async function POST(
       );
 
     const insertPayload = {
+      ...(bookingSource?.success && {
+        builder_form_id: bookingSource.data.id,
+        builder_form_version: bookingSource.data.version,
+      }),
       application_reference:
         applicationReference,
 
@@ -888,6 +898,9 @@ export async function POST(
       .single();
 
     if (insertError) {
+      if (insertError.code === "P4030") {
+        return json({ ok: false, error: "This booking form has changed or is closed. Reopen the application link before trying again." }, 409);
+      }
       console.error(
         "Vendor application insert failed:",
         {

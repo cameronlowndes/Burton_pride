@@ -3,7 +3,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { getCurrentAdminPermissions } from "@/lib/adminPermissions";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
-import { formDefinitionSchema, idSchema } from "./schema";
+import { formDefinitionSchema, idSchema, type BookingSource } from "./schema";
 
 export async function applicationFormsAccess() {
   const admin = await getCurrentAdminPermissions();
@@ -18,7 +18,7 @@ export async function getPublishedForm(id: string) {
   if (!idSchema.safeParse(id).success) return null;
   const { data, error } = await supabaseAdmin
     .from("event_application_forms")
-    .select("id, published_version, published_schema, burton_pride_events!inner(id)")
+    .select("id, event_id, published_version, published_schema, burton_pride_events!inner(id)")
     .eq("id", id)
     .eq("status", "published")
     .eq("burton_pride_events.is_active", true)
@@ -28,7 +28,12 @@ export async function getPublishedForm(id: string) {
 
   if (error) throw error;
   if (!data) return null;
-  return { id: data.id as string, version: data.published_version as number, definition: formDefinitionSchema.parse(data.published_schema) };
+  return { id: data.id as string, eventId: data.event_id as string, version: data.published_version as number, definition: formDefinitionSchema.parse(data.published_schema) };
+}
+
+export async function isPublishedBooking(source: BookingSource, eventId: string) {
+  const form = await getPublishedForm(source.id);
+  return form?.definition.kind === "stalls_vendors" && form.eventId === eventId && form.version === source.version;
 }
 
 export function formJson(body: object, status = 200) {

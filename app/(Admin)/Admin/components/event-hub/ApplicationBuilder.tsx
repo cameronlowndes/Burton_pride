@@ -5,6 +5,8 @@ import {
   fieldKinds, formDefinitionSchema, formPath, maxFields, templateSchema,
   type ApplicationForm as StoredForm, type ApplicationResponse, type FormDefinition, type FormField,
 } from "@/lib/event-hub-app/application-forms/schema";
+import StallsVendorsClient from "@/app/(site)/components/Client/EventHub/StallsVendorsClient";
+import { bookingAnswerLabels, bookingTemplate, isBookingDocument, type BookingResponse } from "@/lib/event-hub-app/application-forms/booking";
 import { ApplicationForm } from "@/lib/event-hub-app/application-forms/ApplicationForm";
 
 const endpoint = "/api/admin/burton-pride-event-hub/application-forms";
@@ -105,7 +107,7 @@ export default function ApplicationBuilder({ eventId, events, canManage, locked,
       setError(checked.error.issues[0]?.message || "Check the form details.");
       return;
     }
-    if (action === "publish" && !definition.fields.length) {
+    if (action === "publish" && !definition.kind && !definition.fields.length) {
       setError("Add at least one question before publishing.");
       return;
     }
@@ -214,6 +216,11 @@ export default function ApplicationBuilder({ eventId, events, canManage, locked,
           <h2 id="event-forms-heading" className="text-lg font-bold">Event forms</h2>
           <div className="mt-3 flex flex-wrap gap-2">
             {writable && <button className={primary} type="button" disabled={loading || busy} onClick={() => { if (confirmDiscard()) selectForm(); }}>New form</button>}
+            {writable && <button className={button} type="button" disabled={loading || busy} onClick={() => {
+              if (!confirmDiscard()) return;
+              selectForm();
+              setDraft(bookingTemplate);
+            }}>Use Stalls &amp; Vendors template</button>}
             <button className={button} type="button" disabled={loading || busy} onClick={reload}>Reload forms</button>
           </div>
           {loading ? <p role="status" className="mt-4 text-slate-300">Loading forms…</p> : (
@@ -235,7 +242,7 @@ export default function ApplicationBuilder({ eventId, events, canManage, locked,
         {!loading && (selected || writable) && (
           <div className="min-w-0 space-y-4">
             <div className={panel}>
-              <h2 className="break-words text-xl font-bold">{selected?.draft.title || "New form"}</h2>
+              <h2 className="break-words text-xl font-bold">{selected?.draft.title || draft.title || "New form"}</h2>
               <p className="mt-1 text-sm text-slate-300">{selected ? statusLabels[selected.status] : "Unsaved draft"}{selected?.published_version ? ` · Published version ${selected.published_version}` : ""}{dirty && " · Unsaved edits"}</p>
               <nav aria-label="Application form sections" className="mt-4 flex flex-wrap gap-2">
                 {(["Edit", "Preview", "Submissions", "Reuse"] as const).filter((item) => {
@@ -254,6 +261,9 @@ export default function ApplicationBuilder({ eventId, events, canManage, locked,
                 <fieldset disabled={busy} className="min-w-0 space-y-4">
                   <label className="block font-semibold">Form title<input className={input} value={draft.title} maxLength={120} required onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></label>
                   <label className="block font-semibold">Introduction or applicant instructions<textarea className={input} rows={3} maxLength={2000} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} /></label>
+                  {draft.kind === "stalls_vendors" && <p className="rounded-lg border border-slate-600 p-3 text-sm text-slate-200">
+                    This template includes the five booking options, organisation and contact details, address, stall details, safety and document uploads, registration evidence, accessibility, and declarations. Open Preview to see how the questions change for each option.
+                  </p>}
                   {draft.fields.map((field, index) => (
                     <fieldset key={field.id} className="min-w-0 space-y-3 rounded-xl border border-slate-600 p-3">
                       <legend className="px-2 text-sm font-semibold">Question {index + 1}</legend>
@@ -273,7 +283,7 @@ export default function ApplicationBuilder({ eventId, events, canManage, locked,
                       </div>
                     </fieldset>
                   ))}
-                  <button type="button" className={button} disabled={draft.fields.length >= maxFields} onClick={() => setDraft({ ...draft, fields: [...draft.fields, { id: crypto.randomUUID(), type: "text", label: "", help: "", required: false, options: [] }] })}>Add question</button>
+                  {!draft.kind && <button type="button" className={button} disabled={draft.fields.length >= maxFields} onClick={() => setDraft({ ...draft, fields: [...draft.fields, { id: crypto.randomUUID(), type: "text", label: "", help: "", required: false, options: [] }] })}>Add question</button>}
                   <div className="flex flex-wrap gap-2 border-t border-slate-700 pt-4">
                     <button className={primary} type="submit">{busy ? "Working…" : "Save draft"}</button>
                     {selected && <button className={button} type="button" onClick={() => void save("publish")}>{selected.status === "closed" ? "Reopen with this draft" : selected.status === "published" ? "Publish changes" : "Publish form"}</button>}
@@ -283,7 +293,9 @@ export default function ApplicationBuilder({ eventId, events, canManage, locked,
               </form>
             )}
 
-            {tab === "Preview" && <ApplicationForm key={previewVersion} definition={draft} />}
+            {tab === "Preview" && (draft.kind === "stalls_vendors"
+              ? <StallsVendorsClient key={previewVersion} booking={{ title: draft.title, description: draft.description, eventId }} />
+              : <ApplicationForm key={previewVersion} definition={draft} />)}
             {tab === "Submissions" && selected && <ResponseList key={selected.id} url={`${listUrl}&formId=${selected.id}`} />}
             {tab === "Reuse" && (
               <div className={`${panel} space-y-5`}>
@@ -324,16 +336,18 @@ function CopyBox({ label, value, onCopy, rows = 2 }: {
 }
 
 function ResponseList({ url }: { url: string }) {
-  const [page, setPage] = useState<{ offset: number; rows: ApplicationResponse[]; next: number | null } | null>(null);
+  const [page, setPage] = useState<{
+    offset: number; rows: ApplicationResponse[]; bookings: BookingResponse[]; next: number | null;
+  } | null>(null);
   const [paging, setPaging] = useState({ offset: 0, revision: 0 });
   const [error, setError] = useState("");
   const { offset, revision } = paging;
 
   useEffect(() => {
     const controller = new AbortController();
-    request<{ responses: ApplicationResponse[]; nextOffset: number | null }>(`${url}&offset=${offset}`, { signal: controller.signal })
+    request<{ responses?: ApplicationResponse[]; bookings?: BookingResponse[]; nextOffset: number | null }>(`${url}&offset=${offset}`, { signal: controller.signal })
       .then((result) => {
-        if (!controller.signal.aborted) setPage({ offset, rows: result.responses, next: result.nextOffset });
+        if (!controller.signal.aborted) setPage({ offset, rows: result.responses ?? [], bookings: result.bookings ?? [], next: result.nextOffset });
       }).catch((err) => {
         if (!controller.signal.aborted) setError(readableError(err));
       });
@@ -355,8 +369,9 @@ function ResponseList({ url }: { url: string }) {
       {error && <p role="alert" className="mt-3 text-red-200">{error}</p>}
       {!page && !error && <p role="status" className="mt-3">Loading submissions…</p>}
       {page && <>
-        {!page.rows.length && <p className="mt-3 text-slate-300">No submissions on this page.</p>}
+        {!page.rows.length && !page.bookings.length && <p className="mt-3 text-slate-300">No submissions on this page.</p>}
         <div className="mt-4 space-y-3">
+          {page.bookings.map((booking) => <BookingSubmission key={booking.id} booking={booking} />)}
           {page.rows.map((item) => (
             <details className="rounded-lg border border-slate-600 px-3 py-2" key={item.id}>
               <summary className="cursor-pointer break-all">
@@ -380,5 +395,45 @@ function ResponseList({ url }: { url: string }) {
         </div>
       </>}
     </section>
+  );
+}
+
+
+function BookingSubmission({ booking }: { booking: BookingResponse }) {
+  const category = {
+    stallholder: booking.pitch_type === "double" ? "Double pitch" : "Standard stall",
+    food_vendor: "Food vendor",
+    charity: "Registered charity",
+    cic: "Community Interest Company",
+  }[booking.application_type];
+  const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/London" })
+    .format(new Date(booking.created_at));
+  const fee = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" }).format(booking.fee_pence / 100);
+
+  return (
+    <details className="rounded-lg border border-slate-600 px-3 py-2">
+      <summary className="cursor-pointer break-words font-semibold">
+        {booking.organisation_name} · {booking.application_reference} · {date}
+      </summary>
+      <p className="mt-3 text-sm text-slate-300">
+        {category} · {fee} · Form version {booking.builder_form_version} · {booking.application_status.replaceAll("_", " ")} · {booking.payment_status.replaceAll("_", " ")}
+      </p>
+      <dl className="mt-3 space-y-3">
+        {(Object.keys(bookingAnswerLabels) as (keyof typeof bookingAnswerLabels)[]).map((key) => {
+          const value = booking[key];
+          if (value === null || value === "") return null;
+          return (
+            <div key={key} className="border-t border-slate-700 pt-2">
+              <dt className="font-semibold">{bookingAnswerLabels[key]}</dt>
+              <dd className="whitespace-pre-wrap break-words text-slate-200">
+                {isBookingDocument(key) && typeof value === "string"
+                  ? <a href={value} target="_blank" rel="noreferrer" className="underline">Open document</a>
+                  : typeof value === "boolean" ? value ? "Yes" : "No" : value}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </details>
   );
 }

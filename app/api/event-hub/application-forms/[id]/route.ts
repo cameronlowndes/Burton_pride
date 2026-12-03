@@ -32,7 +32,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (error) throw error;
       if (data) definition = formDefinitionSchema.parse(data.form_snapshot);
     }
-    if (!definition) {
+    if (!definition || definition.kind === "stalls_vendors") {
       return formJson({
         error: live ? "This form was updated. Reload the page to see the new questions." : "This form is no longer accepting applications.",
       }, 409);

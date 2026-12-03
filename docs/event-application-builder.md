@@ -26,4 +26,12 @@ export default function AnotherAdminPage() {
 
 The public page and embedded component share the published version and submissions. Hosting the embed in the Admin Portal also keeps the host page's existing sign-in rules.
 
-The builder handles general event applications with its supported question types. Use the existing dedicated stalls and vendors workflow for pitch prices, terms, uploads, payment and booking emails. In Supabase, a restrictive foreign key protects events with builder forms from hard deletion. Event archiving keeps the associated forms and submissions available in storage.
+In Supabase, a restrictive foreign key protects events with builder forms from hard deletion. Event archiving keeps the associated forms and submissions available in storage.
+
+## Stalls & Vendors template
+
+Choose **Use Stalls & Vendors template** to start a draft with the full booking form. The applicant first picks a standard stall (£25), double pitch (£55), food vendor pitch (£95), registered charity pitch (£5), or Community Interest Company pitch (£5). The next dialog shows the booking sections and questions for that choice, including the relevant safety documents, registration evidence, current application terms and data-processing declaration. The fee comes from the existing booking rules.
+
+Edit the title and introduction in the builder. The template supplies the standard booking questions and required evidence. Use **Preview** to try each choice. Preview file selection and submission do not upload files or send applications. Publish, close, duplicate, export and embed this template the same way as other builder forms. The **Submissions** tab shows bookings sent through that published builder link. Those bookings also use the existing vendor review, confirmation email and payment processes.
+
+Apply [the booking template migration](../supabase/migrations/20261203171500_event_application_booking_template.sql) after the original builder migration and before publishing a booking template.

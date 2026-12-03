@@ -5,6 +5,8 @@ import {
   NextResponse,
 } from "next/server";
 
+import { bookingSourceSchema, idSchema } from "@/lib/event-hub-app/application-forms/schema";
+import { isPublishedBooking } from "@/lib/event-hub-app/application-forms/server";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 
 export const runtime = "nodejs";
@@ -145,6 +147,17 @@ export async function POST(
         },
         400,
       );
+    }
+
+    if (formData.has("builderFormId") || formData.has("builderFormVersion") || formData.has("builderEventId")) {
+      const source = bookingSourceSchema.safeParse({
+        id: formData.get("builderFormId"),
+        version: Number(formData.get("builderFormVersion")),
+      });
+      const event = idSchema.safeParse(formData.get("builderEventId"));
+      if (!source.success || !event.success || !await isPublishedBooking(source.data, event.data)) {
+        return json({ ok: false, error: "This booking form has changed or is closed. Reopen the application link before uploading." }, 409);
+      }
     }
 
     const fileValue =
