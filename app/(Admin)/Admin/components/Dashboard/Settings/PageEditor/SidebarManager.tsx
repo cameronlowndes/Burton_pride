@@ -1,5 +1,6 @@
 "use client";
 
+import { WEBSITE_EVENTS_PAGE } from "@/lib/event-hub-app/website-events-paths";
 import {
   useEffect,
   useMemo,
@@ -871,7 +872,7 @@ export default function SidebarManager() {
                   placeholder={
                     form.item_type === "group"
                       ? "Optional landing page for the group"
-                      : "/Admin/Dashboard/Events"
+                      : WEBSITE_EVENTS_PAGE
                   }
                 />
               </div>

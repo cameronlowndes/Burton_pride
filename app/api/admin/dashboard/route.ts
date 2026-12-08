@@ -1,4 +1,5 @@
 
+import { WEBSITE_EVENTS_PAGE } from "@/lib/event-hub-app/website-events-paths";
 import { NextResponse, type NextRequest } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 
@@ -369,7 +370,7 @@ export async function GET(request: NextRequest) {
     id: clean(row.id),
     label: clean(row.label),
     complete: row.complete === true,
-    href: clean(row.href) || "/Admin/Dashboard/Events",
+    href: clean(row.href) || WEBSITE_EVENTS_PAGE,
     area: clean(row.area) || "event",
   }));
 

@@ -43,23 +43,7 @@ function safeTicketCount(value: string | number | null | undefined) {
   return Math.floor(n);
 }
 
-/* =========================================================
- * LOTTERY PAYMENT / TICKET ISSUANCE
- * =========================================================
- * Stripe Checkout sessions created by the Lottery app use:
- *   metadata.type = "burton_pride_lottery"
- *   metadata.lottery_id
- *   metadata.lottery_slug
- *   metadata.order_id
- *   metadata.order_reference
- *   metadata.quantity
- *
- * The webhook is the server-to-server source of truth for payment.
- * A paid order is reconciled and any missing tickets are issued here.
- * Remaining: durable event deduplication, capacity reservations and a single
- * locked transaction for payment/tickets/entries/audit/outbox. The existing
- * shared allocator has not been supplied or verified in this update.
- */
+
 
 const LOTTERY_FROM_EMAIL =
   process.env.LOTTERY_EMAIL_FROM?.trim() ||

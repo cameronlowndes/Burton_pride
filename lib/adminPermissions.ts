@@ -66,6 +66,8 @@ export const ALL_PERMISSION_KEYS = [
   // Event Hub
   "event_hub:view",
   "event_hub:events:manage",
+  "event_hub:tickets:manage",
+  "event_hub:tickets:check_in",
   "event_hub:contacts:view",
   "event_hub:contacts:manage",
   "event_hub:checklists:view",

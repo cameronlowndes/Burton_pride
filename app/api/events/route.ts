@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { publicTicketsPath } from "@/lib/event-hub-app/ticketing/paths";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -464,14 +465,37 @@ export async function GET() {
       );
     }
 
+    const published = (data || []) as EventRow[];
+    const hosted = new Map<string, number>();
+    if (published.length) {
+      try {
+        const { supabaseAdmin } = await import("@/lib/supabase/supabaseAdmin");
+        const { data: settings, error: settingsError } = await supabaseAdmin.from("bp_event_ticket_settings")
+          .select("event_id,unit_pence").in("event_id", published.map(({ id }) => id));
+        if (settingsError) throw settingsError;
+        for (const item of settings ?? []) hosted.set(item.event_id, item.unit_pence);
+      } catch (settingsError) {
+        console.error("Could not load hosted event ticket links", settingsError && typeof settingsError === "object" && "code" in settingsError ? settingsError.code : "unknown");
+      }
+    }
+
     const events =
-      ((data || []) as EventRow[])
-        .map((event) =>
-          getCurrentOrNextOccurrence(
-            event,
-            now,
-          ),
-        )
+      published
+        .map((event) => {
+          const price = hosted.get(String(event.id));
+          return getCurrentOrNextOccurrence(price === undefined ? event : {
+            ...event,
+            ticket_url: publicTicketsPath(
+              /^[a-z][a-z0-9-]{0,99}$/i.test(event.slug ?? "")
+                && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event.slug)
+                ? event.slug
+                : String(event.id),
+            ),
+            price_type: price === 0 ? "free" : "paid",
+            price_gbp: price / 100,
+            is_free: price === 0,
+          }, now);
+        })
         .filter(
           (
             event,

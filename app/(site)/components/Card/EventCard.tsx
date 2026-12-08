@@ -1297,7 +1297,7 @@ export default function EventPage() {
                       {event.ticket_url && (
                         <Link
                           href={event.ticket_url}
-                          target="_blank"
+                          target={event.ticket_url.startsWith("/events/tickets/") ? undefined : "_blank"}
                           rel="noopener noreferrer"
                           className="
                             inline-flex
@@ -1319,8 +1319,8 @@ export default function EventPage() {
                             hover:bg-white
                           "
                         >
-                          <Ticket className="h-4 w-4" />
-                          Tickets
+                          <Ticket className="h-4 w-4" aria-hidden="true" />
+                          Get tickets
                         </Link>
                       )}
 

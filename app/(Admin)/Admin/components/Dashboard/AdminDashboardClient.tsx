@@ -1,5 +1,6 @@
 "use client";
 
+import { WEBSITE_EVENTS_PAGE } from "@/lib/event-hub-app/website-events-paths";
 import {
   useCallback,
   useEffect,
@@ -279,7 +280,7 @@ const DASHBOARD_TASKS: DashboardTask[] = [
     id: "check-events",
     title: "Check upcoming events",
     desc: "Confirm dates, times, locations, and public event visibility.",
-    href: "/Admin/Dashboard/Events",
+    href: WEBSITE_EVENTS_PAGE,
   },
   {
     id: "check-email",
@@ -334,7 +335,7 @@ const ADMIN_MODULES: ModuleLink[] = [
   {
     title: "Events",
     desc: "Create, publish, and manage Burton Pride events.",
-    href: "/Admin/Dashboard/Events",
+    href: WEBSITE_EVENTS_PAGE,
     icon: CalendarDays,
     badge: "Planning",
     keywords: "events dates pride fundraising meetings",
@@ -599,7 +600,9 @@ function getRoutePermission(href: string) {
     return "site_pages:view";
   }
 
-  if (path.includes("/dashboard/events")) return "admin:dashboard:view";
+  if (path === WEBSITE_EVENTS_PAGE.toLowerCase() || path === "/admin/dashboard/events") {
+    return "event_hub:events:manage";
+  }
   if (path.includes("/burtonprideeventhub")) return "event_hub:view";
   if (path.includes("/dashboard")) return "admin:dashboard:view";
 
@@ -1442,7 +1445,7 @@ export default function AdminDashboardClient() {
         return {
           title: "Create an event",
           desc: "Create and manage Burton Pride events, fundraising days, meetings, and community activity.",
-          href: "/Admin/Dashboard/Events",
+          href: WEBSITE_EVENTS_PAGE,
           button: "Go to Events",
           icon: CalendarDays,
         };
@@ -1537,7 +1540,7 @@ export default function AdminDashboardClient() {
       { id: "money", title: "Open Money Tracker", desc: "Finance, receipts and sponsorship", href: "/Admin/MoneyManagement", keywords: "money finance receipts sponsors" },
       { id: "forms", title: "Check Website Forms", desc: "Public messages and enquiries", href: "/Admin/Dashboard/Forms", keywords: "forms messages contact enquiries" },
       { id: "audit", title: "View Audit Logs", desc: "Security events and admin activity", href: "/Admin/Dashboard/Logs", keywords: "audit logs security" },
-      { id: "events", title: "Manage Events", desc: "Event planning and public event pages", href: "/Admin/Dashboard/Events", keywords: "events pride planning" },
+      { id: "events", title: "Manage Events", desc: "Event planning and public event pages", href: WEBSITE_EVENTS_PAGE, keywords: "events pride planning" },
       { id: "page-editor", title: "Open Page Editor", desc: "Website navigation and pages", href: "/Admin/Dashboard/Settings/PageEditor", keywords: "pages editor navigation" },
       { id: "donations", title: "Check Donations", desc: "Supporters and donation records", href: "/Admin/Dashboard/Donations", keywords: "donations supporters" },
       { id: "bug-report", title: "Report Bug", desc: "Open the Bug Tracker report form", href: "bug://new", keywords: "bug report problem error issue dashboard", priority: "high" as DashboardPriority },
@@ -2301,7 +2304,7 @@ export default function AdminDashboardClient() {
                   Send Email
                 </TopButton>
 
-                <TopButton href="/Admin/Dashboard/Events" icon={CalendarDays}>
+                <TopButton href={WEBSITE_EVENTS_PAGE} icon={CalendarDays}>
                   Create Event
                 </TopButton>
 
@@ -2485,7 +2488,7 @@ export default function AdminDashboardClient() {
             sub="Events in database"
             icon={CalendarDays}
             tone="blue"
-            href="/Admin/Dashboard/Events"
+            href={WEBSITE_EVENTS_PAGE}
           />
 
           <StatCard
@@ -2556,7 +2559,7 @@ export default function AdminDashboardClient() {
                 title="Events"
                 value={dashLoading ? "…" : String(stats.upcomingEvents)}
                 desc="Upcoming dates"
-                href="/Admin/Dashboard/Events"
+                href={WEBSITE_EVENTS_PAGE}
                 icon={CalendarDays}
               />
               <AttentionCard
@@ -2673,7 +2676,7 @@ export default function AdminDashboardClient() {
                 icon={CalendarDays}
                 active={quickStart === "event"}
                 onClick={() => setQuickStart("event")}
-                onOpen={() => secureNavigate("/Admin/Dashboard/Events")}
+                onOpen={() => secureNavigate(WEBSITE_EVENTS_PAGE)}
               />
 
               <QuickPick
@@ -2810,7 +2813,7 @@ export default function AdminDashboardClient() {
               </div>
 
               <SecureLink
-                href="/Admin/Dashboard/Events"
+                href={WEBSITE_EVENTS_PAGE}
                 className="rounded-full bg-white/10 px-4 py-2 text-sm font-black text-white transition hover:bg-white/20"
               >
                 Manage →
@@ -2860,7 +2863,7 @@ export default function AdminDashboardClient() {
               />
 
               <ActionButton
-                href="/Admin/Dashboard/Events"
+                href={WEBSITE_EVENTS_PAGE}
                 title="Events"
                 desc="Create and manage events"
                 icon={CalendarDays}
@@ -3058,7 +3061,7 @@ export default function AdminDashboardClient() {
               <NextStep
                 title="Check events"
                 desc="Make sure published event details are correct."
-                href="/Admin/Dashboard/Events"
+                href={WEBSITE_EVENTS_PAGE}
               />
             </div>
           </Card>
