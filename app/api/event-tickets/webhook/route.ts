@@ -1,3 +1,4 @@
+import { reconcileRefundUpdate } from "@/lib/event-hub-app/ticketing/cancellation";
 import { refreshTicketSession, response, stripeClient, syncFullRefund, syncTicketSession, ticketFailure } from "@/lib/event-hub-app/ticketing/server";
 
 export const runtime = "nodejs";
@@ -18,13 +19,16 @@ export async function POST(request: Request) {
     }
 
     if (event.type === "charge.refunded") await syncFullRefund(event.data.object, stripe);
+    if (event.type === "refund.created" || event.type === "refund.updated") {
+      await reconcileRefundUpdate(event.data.object, stripe);
+    }
 
     if (event.type === "checkout.session.completed" || event.type === "checkout.session.expired"
       || event.type === "checkout.session.async_payment_succeeded") {
       const session = event.data.object;
       if (session.metadata?.purpose === "bp_event_ticket") {
         const result = await syncTicketSession(await refreshTicketSession(session.id));
-        if (result.status === "issued" && !result.emailed) {
+        if (result.status === "issued" && !result.cancellationPending && !result.emailed) {
           return response({ error: "Tickets issued. Email delivery needs a retry." }, 503);
         }
       }

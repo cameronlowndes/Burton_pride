@@ -1,9 +1,9 @@
 import { supabaseAdmin as db } from "@/lib/supabase/supabaseAdmin";
 import { publicTicketsPath } from "@/lib/event-hub-app/ticketing/paths";
 import {
-  buyerSchema, emailReady, emailTickets, eventIdSchema, getOrder, getDisplayTickets, limitBooking,
+  buyerSchema, createPaidTicketCheckout, emailReady, emailTickets, eventIdSchema, getOrder, getDisplayTickets, limitBooking,
   matchesBuyer, orderIdSchema, placeTicketOrder, readTicketBody, readTicketState, response, siteOrigin,
-  refreshTicketSession, stripeClient, syncTicketSession, TicketError, ticketFailure, type TicketOrder,
+  refreshTicketSession, syncTicketSession, TicketError, ticketFailure, type TicketOrder,
 } from "@/lib/event-hub-app/ticketing/server";
 import { z } from "zod";
 
@@ -18,13 +18,15 @@ export async function GET(request: Request, { params }: Context) {
     if (!event.success || !order.success) return response({ error: "Booking not found." }, 404);
     const row = await getOrder(order.data, event.data);
     if (!row) return response({ error: "Booking not found." }, 404);
+    const status = row.cancellation_requested_at && (row.status === "issued" || row.status === "reserved")
+      ? "cancelling" : row.status;
     return response({
-      status: row.status,
+      status,
       title: row.event_title,
       startsAt: row.event_start,
       location: row.event_location,
       emailed: Boolean(row.email_sent_at),
-      tickets: row.status === "issued" ? await getDisplayTickets(row.id) : [],
+      tickets: status === "issued" ? await getDisplayTickets(row.id) : [],
     });
   } catch (error) {
     return ticketFailure(error);
@@ -37,7 +39,7 @@ const checkoutSchema = buyerSchema.extend({
 });
 
 async function resume(order: TicketOrder, bookingUrl: string) {
-  if (order.status === "refunded") return response({ url: bookingUrl });
+  if (order.cancellation_requested_at || order.status === "refunded" || order.status === "cancelled") return response({ url: bookingUrl });
   if (order.status === "expired") throw new TicketError("This booking expired. Start a new booking.");
   if (order.status === "issued") {
     if (!order.email_sent_at) await emailTickets(order);
@@ -85,6 +87,7 @@ export async function POST(request: Request, { params }: Context) {
     }
 
     const { event, settings, inventory } = await readTicketState(eventId.data);
+    if (settings?.ticketing_disabled) throw new TicketError("Tickets are no longer required for this event.");
     if (!event?.is_published || !settings?.sales_open || (event.repeat_rule && event.repeat_rule !== "none")
       || Date.parse(event.start_at) <= Date.now()) throw new TicketError("Bookings are closed for this event.");
     if (settings.unit_pence !== buyer.expectedPrice) throw new TicketError("The ticket price changed. Refresh the page before continuing.");
@@ -107,22 +110,10 @@ export async function POST(request: Request, { params }: Context) {
       throw new TicketError("A checkout is already open for this email.");
     }
 
-    const stripe = stripeClient();
-    const session = await stripe.checkout.sessions.create({
-      mode: "payment",
-      payment_method_types: ["card"],
-      customer_email: buyer.email,
-      client_reference_id: buyer.requestId,
-      metadata: { purpose: "bp_event_ticket", event_id: eventId.data, order_id: buyer.requestId },
-      payment_intent_data: { metadata: { purpose: "bp_event_ticket", event_id: eventId.data, order_id: buyer.requestId } },
-      line_items: [{
-        quantity: buyer.quantity,
-        price_data: { currency: "gbp", unit_amount: settings.unit_pence, product_data: { name: event.title } },
-      }],
-      success_url: bookingUrl,
-      cancel_url: bookingUrl,
-      expires_at: Math.floor(buyer.startedAt / 1000) + 40 * 60,
-    }, { idempotencyKey: `bp-event-ticket/${buyer.requestId}` });
+    const session = await createPaidTicketCheckout({
+      booking: buyer, eventId: eventId.data, title: event.title,
+      unitPence: settings.unit_pence, bookingUrl, startedAt: buyer.startedAt,
+    });
 
     if (session.status !== "open" || !session.url) {
       const persisted = await getOrder(buyer.requestId, eventId.data);

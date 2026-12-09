@@ -466,14 +466,14 @@ export async function GET() {
     }
 
     const published = (data || []) as EventRow[];
-    const hosted = new Map<string, number>();
+    const hosted = new Map<string, number | null>();
     if (published.length) {
       try {
         const { supabaseAdmin } = await import("@/lib/supabase/supabaseAdmin");
         const { data: settings, error: settingsError } = await supabaseAdmin.from("bp_event_ticket_settings")
-          .select("event_id,unit_pence").in("event_id", published.map(({ id }) => id));
+          .select("event_id,unit_pence,ticketing_disabled").in("event_id", published.map(({ id }) => id));
         if (settingsError) throw settingsError;
-        for (const item of settings ?? []) hosted.set(item.event_id, item.unit_pence);
+        for (const item of settings ?? []) hosted.set(item.event_id, item.ticketing_disabled ? null : item.unit_pence);
       } catch (settingsError) {
         console.error("Could not load hosted event ticket links", settingsError && typeof settingsError === "object" && "code" in settingsError ? settingsError.code : "unknown");
       }
@@ -483,7 +483,7 @@ export async function GET() {
       published
         .map((event) => {
           const price = hosted.get(String(event.id));
-          return getCurrentOrNextOccurrence(price === undefined ? event : {
+          return getCurrentOrNextOccurrence(price === undefined ? event : price === null ? { ...event, ticket_url: null } : {
             ...event,
             ticket_url: publicTicketsPath(
               /^[a-z][a-z0-9-]{0,99}$/i.test(event.slug ?? "")

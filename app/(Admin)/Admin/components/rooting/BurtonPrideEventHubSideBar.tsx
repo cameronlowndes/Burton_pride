@@ -472,9 +472,9 @@ function filterItemsBySearch(items: SidebarItem[], query: string) {
   return items.filter((item) => itemMatchesSearch(item, cleanedQuery));
 }
 
-function getLoginRedirect(pathname: string) {
+function getSignInHref(pathname: string) {
   const next = pathname && pathname.startsWith("/Admin") ? pathname : EVENT_HUB_HOME;
-  return `/Admin/Login?next=${encodeURIComponent(next)}`;
+  return `/Admin/Login?signIn=1&next=${encodeURIComponent(next)}`;
 }
 
 export default function BurtonPrideEventHubSidebar({
@@ -526,11 +526,6 @@ export default function BurtonPrideEventHubSidebar({
             Accept: "application/json",
           },
         });
-
-        if (response.status === 401) {
-          window.location.replace(getLoginRedirect(pathname || EVENT_HUB_HOME));
-          return;
-        }
 
         const rawText = await response.text();
 
@@ -633,7 +628,7 @@ export default function BurtonPrideEventHubSidebar({
         setLoadingItems(false);
       }
     },
-    [pathname, reloadKey]
+    [reloadKey]
   );
 
   useEffect(() => {
@@ -1107,6 +1102,7 @@ function SidebarError({
   collapsed?: boolean;
 }) {
   const isDevelopment = process.env.NODE_ENV === "development";
+  const pathname = usePathname();
 
   if (collapsed) {
     return (
@@ -1164,6 +1160,12 @@ function SidebarError({
           </details>
 
           <div className="mt-4 grid gap-2">
+            {error.type === "unauthorized" && (
+              <Link href={getSignInHref(pathname || EVENT_HUB_HOME)}
+                className="inline-flex items-center justify-center rounded-xl bg-white px-3 py-2 text-xs font-black text-purple-700 hover:bg-white/90">
+                Sign in again
+              </Link>
+            )}
             <button
               type="button"
               onClick={onRetry}

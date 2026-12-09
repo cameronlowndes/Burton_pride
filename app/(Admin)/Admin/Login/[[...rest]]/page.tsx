@@ -321,7 +321,7 @@ function getSafeRedirectFromSearch(search: string): RedirectCheckResult {
   };
 }
 
-function shouldSkipAutoSessionCheck(search: string) {
+function hasLogoutNotice(search: string) {
   const params = new URLSearchParams(search);
 
   return (
@@ -329,6 +329,11 @@ function shouldSkipAutoSessionCheck(search: string) {
     params.get("logout") === "1" ||
     params.get("signedOut") === "1"
   );
+}
+
+function needsExplicitSignIn(search: string) {
+  const params = new URLSearchParams(search);
+  return hasLogoutNotice(search) || params.get("signIn") === "1" || params.has("reason") || params.get("reauth") === "1";
 }
 
 function emailLooksValid(value: string) {
@@ -618,7 +623,6 @@ function getClientDeviceInfo() {
 
 export default function LoginPage() {
   const [nextPath, setNextPath] = useState(DEFAULT_REDIRECT);
-  const [skipAutoSessionCheck, setSkipAutoSessionCheck] = useState(false);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -833,10 +837,9 @@ export default function LoginPage() {
   useEffect(() => {
     const search = window.location.search;
     const redirectResult = getSafeRedirectFromSearch(search);
-    const didLogout = shouldSkipAutoSessionCheck(search);
+    const didLogout = hasLogoutNotice(search);
 
     setNextPath(redirectResult.safePath);
-    setSkipAutoSessionCheck(didLogout);
 
     void reportAudit({
       action: "login_page_opened",
@@ -906,7 +909,9 @@ export default function LoginPage() {
     let cancelled = false;
 
     async function checkExistingSession() {
-      if (skipAutoSessionCheck) {
+      const search = window.location.search;
+      // A protected page may already have rejected this session after a security check.
+      if (needsExplicitSignIn(search)) {
         setCheckingSession(false);
 
         void reportAudit({
@@ -942,14 +947,14 @@ export default function LoginPage() {
             user?: unknown;
           } | null;
 
-          if (json?.ok && (json.admin || json.user)) {
+          if (!cancelled && json?.ok && (json.admin || json.user)) {
             void reportAudit({
               action: "login_existing_session_found",
               status: "redirecting",
               risk_level: "low",
             });
 
-            window.location.replace(nextPath);
+            window.location.replace(getSafeRedirectFromSearch(search).safePath);
             return;
           }
         }
@@ -975,7 +980,9 @@ export default function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [nextPath, reportAudit, skipAutoSessionCheck]);
+    // Check the existing session once on entry. Typing in the login form must not restart it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (checkingSession) return;
@@ -1711,7 +1718,6 @@ export default function LoginPage() {
         return;
       }
 
-      setSkipAutoSessionCheck(false);
       setTwoFactorCode("");
 
       void reportAudit({

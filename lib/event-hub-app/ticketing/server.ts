@@ -29,11 +29,14 @@ export type TicketOrder = {
   buyer_email: string;
   quantity: number;
   unit_pence: number;
-  status: "reserved" | "issued" | "expired" | "refunded";
+  status: "reserved" | "issued" | "expired" | "refunded" | "cancelled";
+  cancellation_requested_at: string | null;
+  cancelled_quantity: number;
   checkout_session: string | null;
   issued_by: string | null;
   email_sent_at: string | null;
   contact_revision: string | null;
+  replaces_order_id: string | null;
   created_at: string;
 };
 
@@ -42,6 +45,21 @@ export class TicketError extends Error {
 }
 
 const dbMessages: Record<string, string> = {
+  TICKET_NUMBER_MISSING: "That ticket is no longer active. Refresh the order and try again.",
+  TICKET_ALREADY_USED: "This ticket has already been checked in. The whole order can still be cancelled if needed.",
+  TICKETING_DISABLED: "Restore the ticket requirement before opening bookings or issuing tickets.",
+  TICKET_CANCELLING: "Cancellation is in progress. Check Stripe and wait for it to finish.",
+  bp_ticket_disabled_sales_closed: "Restore the ticket requirement before opening bookings.",
+  TICKET_REPLACEMENT_REFUND_REQUIRED: "Stripe must confirm a full refund of the original order before it can be replaced.",
+  TICKET_REPLACEMENT_USED: "This order has a checked-in ticket and cannot be replaced.",
+  TICKET_REPLACEMENT_EXISTS: "This order already has a replacement. Find it under Orders.",
+  TICKET_REPLACEMENT_PRICE: "Enter £0 for free tickets or a paid ticket price of at least £0.30.",
+  TICKET_ORDER_MISSING: "Order not found.",
+  TICKET_ORDER_NOT_ISSUED: "Only issued orders can be edited.",
+  TICKET_ORDER_CHANGED: "These ticket details have changed. Close the editor and reopen the order before saving.",
+  TICKET_QUANTITY_INVALID: "Enter between 1 and 10 tickets.",
+  TICKET_QUANTITY_COMPLIMENTARY_ONLY: "Quantity can only be changed on complimentary orders issued in Ticket Hub.",
+  TICKETS_ALREADY_USED: "There are too few unused tickets to remove. Tickets already checked in must be kept.",
   EVENT_MISSING: "The event could not be found.",
   REPEATING_EVENT: "Create a separate website event for this ticketed date.",
   EVENT_NOT_OPEN: "Public bookings are closed. Publish the event and choose a future start date to open sales.",
@@ -63,7 +81,8 @@ export function response(body: object, status = 200) {
 export function ticketFailure(error: unknown) {
   if (error instanceof TicketError) return response({ error: error.message }, error.status);
   const code = error && typeof error === "object" && "message" in error ? String(error.message) : "";
-  if (Object.hasOwn(dbMessages, code)) return response({ error: dbMessages[code] }, code === "EVENT_MISSING" ? 404 : 409);
+  if (code.includes('"bp_ticket_disabled_sales_closed"')) return response({ error: dbMessages.bp_ticket_disabled_sales_closed }, 409);
+  if (Object.hasOwn(dbMessages, code)) return response({ error: dbMessages[code] }, code === "EVENT_MISSING" || code === "TICKET_ORDER_MISSING" ? 404 : 409);
   console.error("Ticket Hub operation failed", error && typeof error === "object" && "code" in error ? error.code : "unexpected_error");
   return response({ error: "Ticket Hub could not complete this request. Try again or contact Burton Pride." }, 500);
 }
@@ -120,6 +139,34 @@ export function stripeClient() {
     throw new TicketError("Card checkout is unavailable. Contact Burton Pride.", 503);
   }
   return new Stripe(process.env.STRIPE_SECRET_KEY!.trim(), { maxNetworkRetries: 2, timeout: 10_000 });
+}
+
+export function createPaidTicketCheckout({
+  booking, eventId, title, unitPence, bookingUrl, startedAt,
+}: {
+  booking: Pick<Buyer, "requestId" | "email" | "quantity">;
+  eventId: string;
+  title: string;
+  unitPence: number;
+  bookingUrl: string;
+  startedAt: number;
+}) {
+  const metadata = { purpose: "bp_event_ticket", event_id: eventId, order_id: booking.requestId };
+  return stripeClient().checkout.sessions.create({
+    mode: "payment",
+    payment_method_types: ["card"],
+    customer_email: booking.email,
+    client_reference_id: booking.requestId,
+    metadata,
+    payment_intent_data: { metadata },
+    line_items: [{
+      quantity: booking.quantity,
+      price_data: { currency: "gbp", unit_amount: unitPence, product_data: { name: title } },
+    }],
+    success_url: bookingUrl,
+    cancel_url: bookingUrl,
+    expires_at: Math.floor(startedAt / 1000) + 40 * 60,
+  }, { idempotencyKey: `bp-event-ticket/${booking.requestId}` });
 }
 
 function ticketEmailConfig() {
@@ -186,7 +233,7 @@ export async function getVenueEvent(eventId: string) {
 export async function readTicketState(eventId: string) {
   const [event, settings, inventory] = await Promise.all([
     getVenueEvent(eventId),
-    db.from("bp_event_ticket_settings").select("capacity,unit_pence,sales_open").eq("event_id", eventId).maybeSingle(),
+    db.from("bp_event_ticket_settings").select("capacity,unit_pence,sales_open,ticketing_disabled").eq("event_id", eventId).maybeSingle(),
     db.rpc("bp_ticket_inventory", { p_event: eventId }),
   ]);
   if (settings.error) throw settings.error;
@@ -207,7 +254,7 @@ export async function getOrder(orderId: string, eventId: string): Promise<Ticket
 
 export async function getTicketCodes(orderId: string) {
   const { data, error } = await db.from("bp_event_tickets").select("code,number")
-    .eq("order_id", orderId).order("number");
+    .eq("order_id", orderId).is("cancellation_requested_at", null).order("number");
   if (error) throw error;
   return data as { code: string; number: number }[];
 }
@@ -239,7 +286,7 @@ function escapeHtml(value: string) {
 }
 
 export async function emailTickets(order: TicketOrder, resend = false): Promise<TicketEmailResult> {
-  if (order.status !== "issued") return { sent: false, message: "This booking does not have active tickets." };
+  if (order.status !== "issued" || order.cancellation_requested_at) return { sent: false, message: "This booking does not have active tickets." };
   const lastSent = order.email_sent_at;
   if (lastSent && !resend) return { sent: true };
 
@@ -345,7 +392,7 @@ export async function emailTickets(order: TicketOrder, resend = false): Promise<
 </body>
 </html>`;
     const current = await getOrder(order.id, order.event_id);
-    if (current?.status !== "issued" || (current.contact_revision ?? null) !== revision) {
+    if (current?.status !== "issued" || current.cancellation_requested_at || (current.contact_revision ?? null) !== revision) {
       return { sent: false, message: "The order changed before the email was sent. Refresh the order and try again." };
     }
     if (current.email_sent_at !== lastSent) return { sent: true };
@@ -368,14 +415,14 @@ export async function emailTickets(order: TicketOrder, resend = false): Promise<
     if (!data?.id) return ticketEmailFailure("provider_missing_confirmation", "Resend did not confirm the send. Check the order in Resend before retrying.");
     stage = "record_send";
     const update = db.from("bp_event_ticket_orders").update({ email_sent_at: new Date().toISOString() })
-      .eq("id", order.id).eq("status", "issued");
+      .eq("id", order.id).eq("status", "issued").is("cancellation_requested_at", null);
     const sameContact = revision ? update.eq("contact_revision", revision) : update.is("contact_revision", null);
     const sameSend = lastSent ? sameContact.eq("email_sent_at", lastSent) : sameContact.is("email_sent_at", null);
     const mark = await sameSend.select("id").maybeSingle();
     if (mark.error) return ticketEmailFailure(stage, "Resend accepted this email, but Ticket Hub could not update the order. Check Resend before retrying.");
     if (!mark.data) {
       const updated = await getOrder(order.id, order.event_id);
-      if (!updated?.email_sent_at || updated.status !== "issued" || (updated.contact_revision ?? null) !== revision) {
+      if (!updated?.email_sent_at || updated.status !== "issued" || updated.cancellation_requested_at || (updated.contact_revision ?? null) !== revision) {
         return { sent: false, message: "The order changed during delivery. Check the guest’s details before sending again." };
       }
     }
@@ -405,7 +452,13 @@ export async function limitBooking(request: Request, email: string) {
   }
 }
 
-export async function syncFullRefund(charge: Stripe.Charge, stripe: Stripe) {
+export async function readChargeRefunds(stripe: Stripe, charge: string, options?: Stripe.RequestOptions) {
+  const refunds: Stripe.Refund[] = [];
+  for await (const refund of stripe.refunds.list({ charge, limit: 100 }, options)) refunds.push(refund);
+  return refunds;
+}
+
+export async function syncFullRefund(charge: Stripe.Charge, stripe: Stripe, refunds?: Stripe.Refund[]) {
   if (!charge.refunded || !charge.payment_intent) return null;
   const intent = typeof charge.payment_intent === "string"
     ? await stripe.paymentIntents.retrieve(charge.payment_intent)
@@ -413,10 +466,13 @@ export async function syncFullRefund(charge: Stripe.Charge, stripe: Stripe) {
   if (intent.metadata.purpose !== "bp_event_ticket") return null;
   const event = eventIdSchema.parse(intent.metadata.event_id);
   const order = orderIdSchema.parse(intent.metadata.order_id);
-  const live = /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY ?? "");
+  const live = /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY?.trim() ?? "");
   if (charge.livemode !== live || !charge.paid || charge.amount_refunded !== intent.amount_received) {
     throw new TicketError("Unexpected Stripe refund.", 400);
   }
+  const confirmed = (refunds ?? await readChargeRefunds(stripe, charge.id))
+    .filter((refund) => refund.status === "succeeded").reduce((total, refund) => total + refund.amount, 0);
+  if (confirmed !== charge.amount_refunded) return null;
   const { data, error } = await db.rpc("bp_ticket_refund", {
     p_id: order, p_event: event, p_currency: charge.currency, p_total: charge.amount_refunded,
   });
@@ -437,7 +493,7 @@ export async function refreshTicketSession(sessionId: string) {
 export async function syncTicketSession(session: Stripe.Checkout.Session, resendEmail = false) {
   const eventId = eventIdSchema.safeParse(session.metadata?.event_id);
   const orderId = orderIdSchema.safeParse(session.metadata?.order_id);
-  const live = /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY ?? "");
+  const live = /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY?.trim() ?? "");
   if (session.metadata?.purpose !== "bp_event_ticket" || !eventId.success || !orderId.success
     || session.mode !== "payment" || session.livemode !== live || session.client_reference_id !== orderId.data) {
     throw new TicketError("Unexpected Stripe Checkout session.", 400);
@@ -453,5 +509,5 @@ export async function syncTicketSession(session: Stripe.Checkout.Session, resend
   if (status === "missing" && paid) throw new TicketError("A paid Checkout session has no matching Ticket Hub order.", 503);
   const order = status === "issued" ? await getOrder(orderId.data, eventId.data) : null;
   const delivery = order ? await emailTickets(order, resendEmail) : null;
-  return { status, emailed: delivery?.sent ?? false, emailError: delivery?.sent === false ? delivery.message : undefined };
+  return { status, cancellationPending: Boolean(order?.cancellation_requested_at), emailed: delivery?.sent ?? false, emailError: delivery?.sent === false ? delivery.message : undefined };
 }

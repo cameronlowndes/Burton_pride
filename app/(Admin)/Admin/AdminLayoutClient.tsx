@@ -152,7 +152,7 @@ function getSafeNextPath(pathname: string | null | undefined) {
 function getLoginPath(pathname: string | null | undefined) {
   const next = getSafeNextPath(pathname);
 
-  return `/Admin/Login?next=${encodeURIComponent(next)}`;
+  return `/Admin/Login?signIn=1&next=${encodeURIComponent(next)}`;
 }
 
 function getTwoFactorReauthPath(
