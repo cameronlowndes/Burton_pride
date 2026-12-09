@@ -1,5 +1,7 @@
 "use client";
 
+import { EVENT_HUB_PATHS } from "@/lib/event-hub-app/paths";
+
 import Link from "next/link";
 import { CalendarDays, Camera, ScanLine, Ticket } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -321,7 +323,7 @@ export default function TicketHubClient({ events, initialEvent, canManage }: { e
           <h1 className="flex items-center gap-3 text-3xl font-black"><Ticket aria-hidden="true" /> Ticket Hub</h1>
           <p className="mt-2 text-slate-300">{canManage ? "Manage bookings, issue complimentary tickets and check in guests." : "Verify ticket codes and check in guests."}</p>
         </div>
-        {canManage && <Link href="/Admin/EventHub/WebsiteEvents" className={button}><CalendarDays size={17} aria-hidden="true" /> Website Events</Link>}
+        {canManage && <Link href={EVENT_HUB_PATHS.websiteEvents} className={button}><CalendarDays size={17} aria-hidden="true" /> Website Events</Link>}
       </header>
 
       <div className={panel}>

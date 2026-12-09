@@ -14,6 +14,11 @@ export const metadata: Metadata = {
   },
 };
 
-export default function DocumentsPage() {
-  return <ContactPage />;
+export default async function ContactsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ contact_id?: string | string[] }>;
+}) {
+  const { contact_id } = await searchParams;
+  return <ContactPage contactId={typeof contact_id === "string" ? contact_id : undefined} />;
 }

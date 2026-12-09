@@ -1,5 +1,7 @@
 "use client";
 
+import { ADMIN_LOGIN_PATH as LOGIN_ROUTE, DEFAULT_ADMIN_PATH as DEFAULT_REDIRECT, getAdminReturnPath } from "@/lib/admin/return-path";
+
 import {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -172,8 +174,6 @@ const INTERNAL_ENDPOINTS = {
   session: "/api/admin/me",
 } as const;
 
-const DEFAULT_REDIRECT = "/Admin/Dashboard";
-const LOGIN_ROUTE = "/Admin/Login";
 const MAX_EMAIL_LENGTH = 254;
 const MAX_PASSWORD_LENGTH = 128;
 const TWO_FACTOR_CODE_LENGTH = 6;
@@ -256,68 +256,12 @@ function getSafeRedirectFromSearch(search: string): RedirectCheckResult {
     };
   }
 
-  const trimmed = requestedPath.trim();
-  const lower = trimmed.toLowerCase();
-
-  if (!trimmed.startsWith("/Admin")) {
-    return {
-      safePath: DEFAULT_REDIRECT,
-      wasRejected: true,
-      reason: "not_admin_path",
-      originalLength: trimmed.length,
-    };
-  }
-
-  if (trimmed.startsWith("//")) {
-    return {
-      safePath: DEFAULT_REDIRECT,
-      wasRejected: true,
-      reason: "protocol_relative_path",
-      originalLength: trimmed.length,
-    };
-  }
-
-  if (trimmed.includes("\\")) {
-    return {
-      safePath: DEFAULT_REDIRECT,
-      wasRejected: true,
-      reason: "backslash_in_path",
-      originalLength: trimmed.length,
-    };
-  }
-
-  if (lower.startsWith("/admin/login")) {
-    return {
-      safePath: DEFAULT_REDIRECT,
-      wasRejected: true,
-      reason: "login_loop_prevented",
-      originalLength: trimmed.length,
-    };
-  }
-
-  if (lower.startsWith("/admin/logout")) {
-    return {
-      safePath: DEFAULT_REDIRECT,
-      wasRejected: true,
-      reason: "logout_loop_prevented",
-      originalLength: trimmed.length,
-    };
-  }
-
-  if (trimmed.length > 300) {
-    return {
-      safePath: DEFAULT_REDIRECT,
-      wasRejected: true,
-      reason: "path_too_long",
-      originalLength: trimmed.length,
-    };
-  }
-
+  const safePath = getAdminReturnPath(requestedPath, "");
   return {
-    safePath: trimmed,
-    wasRejected: false,
-    reason: "accepted",
-    originalLength: trimmed.length,
+    safePath: safePath || DEFAULT_REDIRECT,
+    wasRejected: !safePath,
+    reason: safePath ? "accepted" : "invalid_admin_path",
+    originalLength: requestedPath.trim().length,
   };
 }
 

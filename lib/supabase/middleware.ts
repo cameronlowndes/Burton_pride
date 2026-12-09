@@ -1,3 +1,4 @@
+import { ADMIN_LOGIN_PATH, LEGACY_MFA_PATH, getAdminReturnPath } from "@/lib/admin/return-path";
 import { createHash } from "node:crypto";
 
 import { createServerClient } from "@supabase/ssr";
@@ -50,7 +51,6 @@ type LookupResult<T> =
       failed: true;
     };
 
-const ADMIN_LOGIN_PATH = "/Admin/Login";
 
 const ADMIN_DEVICE_COOKIE =
   "burton_admin_trusted_device";
@@ -68,7 +68,8 @@ const LEGACY_ADMIN_SESSION_COOKIES = [
 ] as const;
 
 const PUBLIC_ADMIN_PAGE_PATHS = new Set([
-  "/admin/login",
+  ADMIN_LOGIN_PATH.toLowerCase(),
+  LEGACY_MFA_PATH.toLowerCase(),
 ]);
 
 const PUBLIC_ADMIN_API_PATHS = new Set([
@@ -302,21 +303,10 @@ function redirectToLogin(
   loginUrl.pathname = ADMIN_LOGIN_PATH;
   loginUrl.search = "";
 
-  const currentPath =
-    `${request.nextUrl.pathname}` +
-    `${request.nextUrl.search}`;
-
-  if (
-    currentPath &&
-    !normalisePath(currentPath)
-      .toLowerCase()
-      .startsWith("/admin/login")
-  ) {
-    loginUrl.searchParams.set(
-      "next",
-      currentPath,
-    );
-  }
+  loginUrl.searchParams.set(
+    "next",
+    getAdminReturnPath(request.nextUrl.pathname + request.nextUrl.search),
+  );
 
   if (reason) {
     loginUrl.searchParams.set(

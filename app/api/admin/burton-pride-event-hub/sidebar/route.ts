@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getCurrentAdmin } from "@/lib/adminPermissions";
+import { getCurrentAdminPermissions } from "@/lib/adminPermissions";
+import { getTicketAccess } from "@/lib/event-hub-app/ticketing/access";
+import { canonicalEventHubHref, EVENT_HUB_PATHS } from "@/lib/event-hub-app/paths";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 
 export const dynamic = "force-dynamic";
@@ -8,11 +10,7 @@ export const runtime = "nodejs";
 
 const TABLE_NAME = "burton_pride_event_hub_sidebar_items";
 
-type CurrentAdmin = Awaited<ReturnType<typeof getCurrentAdmin>>;
-
-type CurrentAdminWithPermissions = NonNullable<CurrentAdmin> & {
-  permissions?: string[] | Record<string, boolean> | null;
-};
+type CurrentAdmin = Awaited<ReturnType<typeof getCurrentAdminPermissions>>;
 
 function clean(value: unknown) {
   return String(value ?? "").trim();
@@ -28,35 +26,15 @@ function makeId(label: string) {
   return `${base || "event-hub-link"}-${Date.now()}`;
 }
 
-function getAdminPermissions(admin: CurrentAdmin): string[] {
-  if (!admin) return [];
-
-  const adminWithPermissions = admin as CurrentAdminWithPermissions;
-  const permissions = adminWithPermissions.permissions;
-
-  if (Array.isArray(permissions)) {
-    return permissions;
-  }
-
-  if (permissions && typeof permissions === "object") {
-    return Object.entries(permissions)
-      .filter(([, value]) => Boolean(value))
-      .map(([key]) => key);
-  }
-
-  return [];
-}
-
 function hasEventHubViewAccess(admin: CurrentAdmin) {
   if (!admin) return false;
   if (!admin.is_active) return false;
   if (admin.role === "main_admin") return true;
 
-  const permissions = getAdminPermissions(admin);
+  const permissions = admin.permissionKeys;
 
   return (
     permissions.includes("event_hub:view") ||
-    permissions.includes("event_hub:manage") ||
     permissions.includes("money:view") ||
     permissions.includes("admin:dashboard:view")
   );
@@ -67,12 +45,9 @@ function hasEventHubManageAccess(admin: CurrentAdmin) {
   if (!admin.is_active) return false;
   if (admin.role === "main_admin") return true;
 
-  const permissions = getAdminPermissions(admin);
+  const permissions = admin.permissionKeys;
 
-  return (
-    permissions.includes("event_hub:manage") ||
-    permissions.includes("admin:users:manage")
-  );
+  return permissions.includes("admin:users:manage");
 }
 
 function errorResponse({
@@ -110,7 +85,7 @@ function errorResponse({
 }
 
 async function requireViewAdmin() {
-  const admin = await getCurrentAdmin();
+  const admin = await getCurrentAdminPermissions();
 
   if (!admin) {
     return {
@@ -133,7 +108,7 @@ async function requireViewAdmin() {
         error:
           "You do not have permission to view the Burton Pride Event Hub sidebar.",
         hint:
-          "Add event_hub:view, event_hub:manage, money:view, admin:dashboard:view, or set the role to main_admin.",
+          "Add event_hub:view, money:view, admin:dashboard:view, or set the role to main_admin.",
         details: {
           email: admin.email,
           role: admin.role,
@@ -147,7 +122,7 @@ async function requireViewAdmin() {
 }
 
 async function requireManageAdmin() {
-  const admin = await getCurrentAdmin();
+  const admin = await getCurrentAdminPermissions();
 
   if (!admin) {
     return {
@@ -171,7 +146,7 @@ async function requireManageAdmin() {
         error:
           "You do not have permission to manage the Burton Pride Event Hub sidebar.",
         hint:
-          "Add event_hub:manage, admin:users:manage, or set the role to main_admin.",
+          "Add admin:users:manage, or set the role to main_admin.",
         details: {
           email: admin.email,
           role: admin.role,
@@ -220,14 +195,23 @@ export async function GET() {
       });
     }
 
+    const canViewApplications = auth.admin.permissionKeys.includes("event_hub:view")
+      && auth.admin.permissionKeys.some((key) => key === "event_hub:applications:view" || key === "event_hub:applications:manage");
+    const ticketAccess = await getTicketAccess(auth.admin);
+    const items = (data ?? []).map((item) => ({ ...item, href: canonicalEventHubHref(item.href ?? "") }));
+
     return NextResponse.json(
       {
         ok: true,
+        availableLinks: [
+          ...(ticketAccess.checkIn ? [EVENT_HUB_PATHS.ticketHub] : []),
+          ...(canViewApplications ? [EVENT_HUB_PATHS.applicationBuilder] : []),
+        ],
         source: "database",
         api: "/api/admin/burton-pride-event-hub/sidebar",
         table: TABLE_NAME,
-        count: Array.isArray(data) ? data.length : 0,
-        items: Array.isArray(data) ? data : [],
+        count: items.length,
+        items,
       },
       {
         status: 200,
@@ -270,7 +254,7 @@ export async function POST(request: NextRequest) {
     }
 
     const label = clean((body as any).label);
-    const href = clean((body as any).href);
+    const href = canonicalEventHubHref(clean((body as any).href));
     const icon = clean((body as any).icon) || "LayoutDashboard";
     const sortOrder = Number((body as any).sort_order ?? 0);
     const isEnabled = Boolean((body as any).is_enabled ?? true);
@@ -394,7 +378,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     if ("href" in body) {
-      const href = clean((body as any).href);
+      const href = canonicalEventHubHref(clean((body as any).href));
 
       if (!href) {
         return errorResponse({

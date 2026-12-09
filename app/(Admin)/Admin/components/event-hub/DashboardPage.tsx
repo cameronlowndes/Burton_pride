@@ -1,3 +1,4 @@
+import { EVENT_HUB_PATHS } from "@/lib/event-hub-app/paths";
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import type { ReactNode } from "react";
@@ -23,11 +24,14 @@ import {
   ShieldCheck,
   Star,
   Store,
+  Ticket,
   User,
   Users,
 } from "lucide-react";
 
-import { getCurrentAdmin } from "@/lib/adminPermissions";
+import { getCurrentAdminPermissions } from "@/lib/adminPermissions";
+import { getTicketAccess } from "@/lib/event-hub-app/ticketing/access";
+import { canManageWebsiteEvents } from "@/lib/event-hub-app/website-events-access";
 
 export const dynamic = "force-dynamic";
 
@@ -35,12 +39,12 @@ const EVENTS_API = "/api/admin/burton-pride-event-hub/events";
 
 
 const ROUTES = {
-  eventManagement: "/Admin/BurtonPrideEventHub/BurtonPrideEventManagement",
+  eventManagement: EVENT_HUB_PATHS.eventManagement,
   moneyTracking: "/Admin/MoneyManagement/TrackingMoney",
-  contacts: "/Admin/BurtonPrideEventHub/Contacts",
-  applicationBuilder: "/Admin/EventHub/ApplicationBuilder",
+  contacts: EVENT_HUB_PATHS.contacts,
+  applicationBuilder: EVENT_HUB_PATHS.applicationBuilder,
   emailCentre: "/Admin/Email/Sending",
-  adminUsers: "/Admin/Users",
+  adminUsers: "/Admin/Dashboard/Settings/Users",
 
 
   stalls: "",
@@ -51,7 +55,7 @@ const ROUTES = {
   settings: "",
 } as const;
 
-type Admin = Awaited<ReturnType<typeof getCurrentAdmin>>;
+type Admin = Awaited<ReturnType<typeof getCurrentAdminPermissions>>;
 
 type HubEvent = {
   id: string;
@@ -441,14 +445,15 @@ function getCards(hasUsableActiveEvent: boolean): DashboardCard[] {
       disabledReason: needsEvent ? "Set active event first" : undefined,
     },
     {
-      title: "Stalls & Vendors",
-      description:
-        "Future area for stall bookings, food vendors, pitches and setup details.",
+      title: "Application Hub",
+      description: "Review vendor applications and pitch bookings.",
+      href: EVENT_HUB_PATHS.applicationHub,
       icon: Store,
-      cta: "Coming soon",
-      badge: "Coming soon",
-      available: false,
-      disabledReason: "Page not built yet",
+      cta: "Open Application Hub",
+      badge: "Available",
+      available: true,
+      disabled: needsEvent,
+      disabledReason: needsEvent ? "Set active event first" : undefined,
     },
     {
       title: "Sponsors",
@@ -504,8 +509,11 @@ function getCards(hasUsableActiveEvent: boolean): DashboardCard[] {
 }
 
 export default async function BurtonPrideEventHubHomePage() {
-  const admin = await getCurrentAdmin();
-  const { events, error: eventError } = await getEventHubEvents(admin);
+  const admin = await getCurrentAdminPermissions();
+  const [{ events, error: eventError }, ticketAccess] = await Promise.all([
+    getEventHubEvents(admin),
+    getTicketAccess(admin),
+  ]);
 
   const sortedEvents = getSortedEvents(events);
 
@@ -523,7 +531,14 @@ export default async function BurtonPrideEventHubHomePage() {
     events,
   });
 
-  const cards = getCards(Boolean(usableActiveEvent));
+  const websiteCards: DashboardCard[] = [];
+  if (canManageWebsiteEvents(admin)) {
+    websiteCards.push({ title: "Website Events", description: "Manage public event listings.", href: EVENT_HUB_PATHS.websiteEvents, icon: CalendarDays, cta: "Open Website Events", available: true });
+  }
+  if (ticketAccess.checkIn) {
+    websiteCards.push({ title: "Ticket Hub", description: "Open ticket bookings or check in guests.", href: EVENT_HUB_PATHS.ticketHub, icon: Ticket, cta: "Open Ticket Hub", available: true });
+  }
+  const cards = [...websiteCards, ...getCards(Boolean(usableActiveEvent))];
   const userName = admin?.email || "Event Hub user";
   const adminRole = getAdminRole(admin);
   const permissionCount = getPermissionCount(admin);

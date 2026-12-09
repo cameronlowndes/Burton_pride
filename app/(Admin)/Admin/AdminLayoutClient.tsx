@@ -1,5 +1,8 @@
 "use client";
 
+import { adminLoginHref } from "@/lib/admin/return-path";
+import { EVENT_HUB_PATH, isEventHubPath } from "@/lib/event-hub-app/paths";
+
 import Link from "next/link";
 import {
   useCallback,
@@ -77,7 +80,6 @@ const AUTH_ROUTES = [
   "/admin/change-password",
 ];
 
-const EVENT_HUB_PREFIX = "/admin/eventhub";
 const DASHBOARD_PREFIX = "/admin/dashboard";
 const EMAIL_PREFIX = "/admin/email";
 const MONEY_PREFIX = "/admin/money";
@@ -138,35 +140,10 @@ function isAuthRoute(path: string) {
   return AUTH_ROUTES.some((route) => isPathOrChild(path, route));
 }
 
-function getSafeNextPath(pathname: string | null | undefined) {
-  const raw = String(pathname || "/Admin/Dashboard").trim();
-
-  if (!raw.startsWith("/Admin")) return "/Admin/Dashboard";
-  if (raw.startsWith("//")) return "/Admin/Dashboard";
-  if (raw.includes("\\")) return "/Admin/Dashboard";
-  if (raw.toLowerCase().startsWith("/admin/login")) return "/Admin/Dashboard";
-
-  return raw;
-}
-
-function getLoginPath(pathname: string | null | undefined) {
-  const next = getSafeNextPath(pathname);
-
-  return `/Admin/Login?signIn=1&next=${encodeURIComponent(next)}`;
-}
-
-function getTwoFactorReauthPath(
-  pathname: string | null | undefined,
-  reason: string,
-) {
-  const next = getSafeNextPath(pathname);
-  const params = new URLSearchParams({
-    next,
-    reason,
-    reauth: "1",
-  });
-
-  return `/Admin/Login/TwoFactor/Verify?${params.toString()}`;
+function getCurrentReturnPath(pathname?: string | null) {
+  return typeof window === "undefined"
+    ? pathname
+    : window.location.pathname + window.location.search + window.location.hash;
 }
 
 function parseSecurityTimestamp(value: string | null | undefined) {
@@ -181,7 +158,7 @@ function getAuditArea(pathname: string | null | undefined) {
   const path = normalisePath(pathname);
 
   if (isAuthRoute(path)) return "auth";
-  if (isPathOrChild(path, EVENT_HUB_PREFIX)) return "event_hub";
+  if (isEventHubPath(path)) return "event_hub";
   if (isPathOrChild(path, EMAIL_PREFIX)) return "email";
 
   if (
@@ -214,7 +191,7 @@ function getRequiredPermission(pathname: string | null | undefined) {
   if (isAuthRoute(path)) return null;
 
  
-  if (isPathOrChild(path, EVENT_HUB_PREFIX)) {
+  if (isEventHubPath(path)) {
     return "event_hub:view";
   }
 
@@ -280,7 +257,7 @@ function getFirstAllowedPage(
   }
 
   if (permissions.includes("event_hub:view")) {
-    return "/Admin/BurtonPrideEventHub";
+    return EVENT_HUB_PATH;
   }
 
   if (permissions.includes("donations:view")) {
@@ -337,7 +314,6 @@ function AdminSessionPresenceBoundary({
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
 
   const path = normalisePath(pathname);
   const isAuthPage = isAuthRoute(path);
@@ -386,15 +362,13 @@ function AdminSessionPresenceBoundary({
       clearCountdownTimer();
       setShowPresenceCheck(false);
 
-      router.replace(getTwoFactorReauthPath(pathname, reason));
-      router.refresh();
+      window.location.replace(adminLoginHref(getCurrentReturnPath(pathname), reason));
     },
     [
       clearCountdownTimer,
       clearPresenceTimer,
       clearSecurityRetryTimer,
       pathname,
-      router,
     ],
   );
 
@@ -1155,7 +1129,7 @@ function AdminLayoutGate({ children }: { children: ReactNode }) {
   const isMoneyRoute =
     isPathOrChild(path, MONEY_PREFIX) ||
     isPathOrChild(path, MONEY_MANAGEMENT_PREFIX);
-  const isEventHubRoute = isPathOrChild(path, EVENT_HUB_PREFIX);
+  const isEventHubRoute = isEventHubPath(path);
 
   const requiredPermission = useMemo(
     () => getRequiredPermission(pathname),
@@ -1267,7 +1241,7 @@ function AdminLayoutGate({ children }: { children: ReactNode }) {
       },
     });
 
-    router.replace(getLoginPath(pathname));
+    router.replace(adminLoginHref(getCurrentReturnPath(pathname)));
   }, [isAuthPage, loading, pathname, router, status]);
 
   /**
@@ -1398,7 +1372,7 @@ function AdminLayoutGate({ children }: { children: ReactNode }) {
         tone="warning"
       >
         <Link
-          href={getLoginPath(pathname)}
+          href={adminLoginHref(getCurrentReturnPath(pathname))}
           className="inline-flex items-center justify-center gap-2 rounded-2xl bg-white/15 px-4 py-2 text-sm font-bold text-white hover:bg-white/25"
         >
           Go to login
@@ -1409,7 +1383,7 @@ function AdminLayoutGate({ children }: { children: ReactNode }) {
   }
 
   if (!canAccessCurrentPage) {
-    if (fallbackPage) {
+    if (fallbackPage && path !== normalisePath(fallbackPage)) {
       return <RedirectingScreen />;
     }
 

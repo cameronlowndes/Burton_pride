@@ -1,5 +1,8 @@
 "use client";
 
+import { EVENT_HUB_PATHS } from "@/lib/event-hub-app/paths";
+
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -800,7 +803,7 @@ function stockSupplierPageUrl(
   return `${STOCK_SUPPLIERS_PAGE}?${params.toString()}`;
 }
 
-export default function EventHubContactsPage() {
+export default function EventHubContactsPage({ contactId }: { contactId?: string }) {
   const {
     currentEvent,
     eventId,
@@ -1469,6 +1472,7 @@ export default function EventHubContactsPage() {
     const selectedType = serviceTypeFilter.trim().toLowerCase();
 
     return contacts.filter((contact) => {
+      if (contactId && contact.id !== contactId) return false;
       const serviceType = clean(contact.service_type).toLowerCase();
       const imageUrl = getContactImageUrl(contact);
 
@@ -1545,6 +1549,7 @@ export default function EventHubContactsPage() {
     });
   }, [
     contacts,
+    contactId,
     search,
     serviceTypeFilter,
     activeFilter,
@@ -2669,6 +2674,7 @@ export default function EventHubContactsPage() {
               <div>
                 <h2 className="text-xl font-bold">Saved contacts</h2>
                 <p className="mt-1 text-sm text-white/60">
+                  {contactId && <Link href={EVENT_HUB_PATHS.contacts} className="mr-3 underline">Show all contacts</Link>}
                   {filteredContacts.length} contact{filteredContacts.length === 1 ? "" : "s"} found.
                 </p>
               </div>

@@ -1,5 +1,9 @@
 "use client";
 
+import { adminLoginHref } from "@/lib/admin/return-path";
+
+import { canonicalEventHubHref, EVENT_HUB_PATH, EVENT_HUB_PATHS } from "@/lib/event-hub-app/paths";
+
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -66,6 +70,7 @@ type SidebarItem = {
 type SidebarResponse = {
   ok?: boolean;
   items?: SidebarItem[];
+  availableLinks?: string[];
   data?: SidebarItem[];
   error?: string;
   message?: string;
@@ -107,7 +112,7 @@ type ItemStatus = {
 };
 
 const SIDEBAR_ENDPOINT = "/api/admin/burton-pride-event-hub/sidebar";
-const EVENT_HUB_HOME = "/Admin/BurtonPrideEventHub";
+const EVENT_HUB_HOME = EVENT_HUB_PATH;
 const ADMIN_DASHBOARD = "/Admin/Dashboard";
 const MONEY_APP = "/Admin/MoneyManagement/TrackingMoney";
 const EMAIL_CENTRE = "/Admin/Email/Sending";
@@ -124,7 +129,7 @@ function normalise(value: string | null | undefined) {
 }
 
 function cleanPath(value: string | null | undefined) {
-  const trimmed = String(value || "").trim();
+  const trimmed = canonicalEventHubHref(String(value || "").trim());
 
   if (!trimmed) return "";
 
@@ -149,7 +154,7 @@ function isSafeInternalHref(value: string | null | undefined) {
 
 function getSafeHref(value: string | null | undefined) {
   const href = String(value || "").trim();
-  return isSafeInternalHref(href) ? href : "";
+  return isSafeInternalHref(href) ? canonicalEventHubHref(href) : "";
 }
 
 function getItemStatus(item: SidebarItem): ItemStatus {
@@ -473,8 +478,8 @@ function filterItemsBySearch(items: SidebarItem[], query: string) {
 }
 
 function getSignInHref(pathname: string) {
-  const next = pathname && pathname.startsWith("/Admin") ? pathname : EVENT_HUB_HOME;
-  return `/Admin/Login?signIn=1&next=${encodeURIComponent(next)}`;
+  const suffix = typeof window === "undefined" ? "" : window.location.search + window.location.hash;
+  return adminLoginHref(pathname + suffix);
 }
 
 export default function BurtonPrideEventHubSidebar({
@@ -598,7 +603,12 @@ export default function BurtonPrideEventHubSidebar({
           });
         }
 
-        const cleanedItems = cleanSidebarItems(databaseItems);
+        const defaults = [
+          { id: "default-ticket-hub", label: "Ticket Hub", href: EVENT_HUB_PATHS.ticketHub, icon: "Ticket", is_enabled: true, sort_order: 800 },
+          { id: "default-application-builder", label: "Application Builder", href: EVENT_HUB_PATHS.applicationBuilder, icon: "FileText", is_enabled: true, sort_order: 810 },
+        ].filter((item) => data?.availableLinks?.includes(item.href)
+          && !databaseItems.some((saved) => cleanPath(saved.href) === cleanPath(item.href)));
+        const cleanedItems = cleanSidebarItems([...databaseItems, ...defaults]);
 
         setItems(cleanedItems);
       } catch (error: unknown) {

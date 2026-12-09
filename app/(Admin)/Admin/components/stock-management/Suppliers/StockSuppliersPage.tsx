@@ -1,5 +1,7 @@
 "use client";
 
+import { EVENT_HUB_PATHS, eventHubContactPath } from "@/lib/event-hub-app/paths";
+
 import {
   useCallback,
   useEffect,
@@ -4018,7 +4020,7 @@ export default function StockSuppliersPage() {
               ) : null}
 
               <Link
-                href="/Admin/BurtonPrideEventHub/Contacts"
+                href={EVENT_HUB_PATHS.contacts}
                 className="inline-flex items-center gap-2 rounded-xl border border-pink-300/20 bg-pink-500/10 px-4 py-2.5 text-sm font-black text-pink-100 hover:bg-pink-500/20"
               >
                 <Users className="h-4 w-4" />
@@ -4383,7 +4385,7 @@ export default function StockSuppliersPage() {
               </div>
 
               <Link
-                href="/Admin/EventHub/Contacts"
+                href={EVENT_HUB_PATHS.contacts}
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-pink-300/20 bg-pink-500/10 px-4 text-sm font-black text-pink-100 hover:bg-pink-500/20"
               >
                 Open full contact page
@@ -4580,7 +4582,7 @@ export default function StockSuppliersPage() {
 
                     <div className="mt-4 flex flex-wrap gap-2 print:hidden">
                       <Link
-                        href={`/Admin/EventHub/Contacts?contact_id=${contact.id}`}
+                        href={eventHubContactPath(contact.id)}
                         className="inline-flex items-center gap-2 rounded-xl border border-violet-300/20 bg-violet-500/10 px-3 py-2 text-xs font-black text-violet-100 hover:bg-violet-500/20"
                       >
                         Open Event contact
@@ -5107,7 +5109,7 @@ export default function StockSuppliersPage() {
                             {supplier.eventHub.connected &&
                             supplier.eventHub.recordId ? (
                               <Link
-                                href={`/Admin/EventHub/Contacts/${supplier.eventHub.recordId}`}
+                                href={eventHubContactPath(supplier.eventHub.recordId)}
                                 className="rounded-xl border border-pink-300/20 bg-pink-500/10 p-2 text-pink-100 hover:bg-pink-500/20"
                                 aria-label="Open Event Hub record"
                               >

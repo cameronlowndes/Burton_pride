@@ -1,5 +1,7 @@
 "use client";
 
+import { canonicalEventHubHref, isEventHubPath } from "@/lib/event-hub-app/paths";
+
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -138,7 +140,7 @@ function normalise(value: string | null | undefined) {
 }
 
 function cleanPath(value: string | null | undefined) {
-  const trimmed = String(value || "").trim();
+  const trimmed = canonicalEventHubHref(String(value || "").trim());
 
   if (!trimmed) return "";
 
@@ -163,7 +165,7 @@ function isSafeAdminHref(value: string | null | undefined) {
 
 function getSafeHref(value: string | null | undefined) {
   const href = String(value || "").trim();
-  return isSafeAdminHref(href) ? href : "";
+  return isSafeAdminHref(href) ? canonicalEventHubHref(href) : "";
 }
 
 function formatRole(value: AdminRole | null | undefined) {
@@ -237,7 +239,7 @@ function getItemPermission(item: AdminSidebarItem): string | null {
     return "audit_logs:view";
   }
 
-  if (label.includes("event hub") || href.includes("burtonprideeventhub")) {
+  if (label.includes("event hub") || isEventHubPath(href)) {
     return "event_hub:view";
   }
 

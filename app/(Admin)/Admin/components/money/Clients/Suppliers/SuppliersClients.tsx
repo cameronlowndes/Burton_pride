@@ -1,5 +1,7 @@
 "use client";
 
+import { EVENT_HUB_PATHS } from "@/lib/event-hub-app/paths";
+
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -207,7 +209,7 @@ const DELETED_SUPPLIERS_PATH =
   "/Admin/MoneyManagement/TrackingMoney/Suppliers/Deleted";
 
 const EVENT_HUB_CONTACTS_PATH =
-  "/Admin/BurtonPrideEventHub/Contacts";
+  EVENT_HUB_PATHS.contacts;
 
 const EVENT_LINKS_ENDPOINT =
   "/api/admin/burton-pride-event-hub/contacts/supplier-links";

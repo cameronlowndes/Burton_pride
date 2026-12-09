@@ -1,3 +1,4 @@
+import { canonicalEventHubHref } from "@/lib/event-hub-app/paths";
 import {
   type NextRequest,
   NextResponse,
@@ -591,6 +592,15 @@ export async function middleware(
     normalisePath(
       request.nextUrl.pathname,
     );
+  const requestedHref = request.nextUrl.pathname + request.nextUrl.search;
+  const canonicalHref = canonicalEventHubHref(requestedHref);
+  if (canonicalHref !== requestedHref && (request.method === "GET" || request.method === "HEAD")) {
+    return withSecurityHeaders(
+      NextResponse.redirect(new URL(canonicalHref, request.url)),
+      { admin: true, noStore: true },
+    );
+  }
+
   if (
     isAdminRoute(pathname) ||
     isAdminApiRoute(pathname)

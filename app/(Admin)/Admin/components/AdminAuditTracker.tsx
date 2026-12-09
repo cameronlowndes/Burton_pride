@@ -1,5 +1,7 @@
 "use client";
 
+import { isEventHubPath } from "@/lib/event-hub-app/paths";
+
 import { useEffect, useMemo, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 
@@ -20,7 +22,7 @@ function getAreaFromPath(pathname: string) {
 
   if (path.includes("/moneymanagement") || path.includes("/money")) return "money";
   if (path.includes("/email")) return "email";
-  if (path.includes("/burtonprideeventhub")) return "event_hub";
+  if (isEventHubPath(path)) return "event_hub";
   if (path.includes("/dashboard/users")) return "admin_users";
   if (path.includes("/dashboard/logs")) return "audit_logs";
   if (path.includes("/dashboard/donations")) return "donations";

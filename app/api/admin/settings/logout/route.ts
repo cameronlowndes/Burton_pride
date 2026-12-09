@@ -1,3 +1,4 @@
+import { EVENT_HUB_PATH, LEGACY_EVENT_HUB_PATH } from "@/lib/event-hub-app/paths";
 import { NextResponse, type NextRequest } from "next/server";
 
 export const runtime = "nodejs";
@@ -42,7 +43,8 @@ const COOKIE_PATHS = [
   "/Admin/Money",
   "/Admin/MoneyManagement",
   "/Admin/Email",
-  "/Admin/BurtonPrideEventHub",
+  EVENT_HUB_PATH,
+  LEGACY_EVENT_HUB_PATH,
   "/api",
   "/api/admin",
 ];

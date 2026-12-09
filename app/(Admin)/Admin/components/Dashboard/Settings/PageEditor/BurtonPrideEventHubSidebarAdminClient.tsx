@@ -1,5 +1,7 @@
 "use client";
 
+import { EVENT_HUB_PATHS } from "@/lib/event-hub-app/paths";
+
 import {
   useEffect,
   useMemo,
@@ -674,7 +676,7 @@ export default function BurtonPrideEventHubSidebarAdminClient() {
                       }))
                     }
                     className="w-full rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-white outline-none placeholder:text-white/35"
-                    placeholder="/Admin/BurtonPrideEventHub/EventPlanning"
+                    placeholder={EVENT_HUB_PATHS.eventManagement}
                     required
                   />
 

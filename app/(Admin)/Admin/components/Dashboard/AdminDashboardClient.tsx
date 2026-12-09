@@ -1,5 +1,7 @@
 "use client";
 
+import { canonicalEventHubHref, isEventHubPath } from "@/lib/event-hub-app/paths";
+
 import { WEBSITE_EVENTS_PAGE } from "@/lib/event-hub-app/website-events-paths";
 import {
   useCallback,
@@ -562,7 +564,7 @@ type AuditReportInput = {
 };
 
 function getRoutePermission(href: string) {
-  const path = String(href || "").toLowerCase();
+  const path = canonicalEventHubHref(String(href || "")).split(/[?#]/, 1)[0].toLowerCase();
 
   if (!path.startsWith("/admin")) return null;
 
@@ -603,7 +605,7 @@ function getRoutePermission(href: string) {
   if (path === WEBSITE_EVENTS_PAGE.toLowerCase() || path === "/admin/dashboard/events") {
     return "event_hub:events:manage";
   }
-  if (path.includes("/burtonprideeventhub")) return "event_hub:view";
+  if (isEventHubPath(path)) return "event_hub:view";
   if (path.includes("/dashboard")) return "admin:dashboard:view";
 
   return null;
@@ -1238,7 +1240,7 @@ function SecureLink({
         },
       });
 
-      window.location.href = href;
+      window.location.href = canonicalEventHubHref(href);
       return;
     }
 
@@ -1256,7 +1258,7 @@ function SecureLink({
 
   return (
     <Link
-      href={allowed ? href : "#"}
+      href={allowed ? canonicalEventHubHref(href) : "#"}
       className={className}
       aria-disabled={!allowed}
       onClick={handleClick}
@@ -1362,7 +1364,7 @@ export default function AdminDashboardClient() {
         },
       });
 
-      router.push(href);
+      router.push(canonicalEventHubHref(href));
     },
     [canUsePermission, router],
   );

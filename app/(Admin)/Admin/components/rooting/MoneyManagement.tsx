@@ -1,5 +1,7 @@
 "use client";
 
+import { canonicalEventHubHref, EVENT_HUB_PATH } from "@/lib/event-hub-app/paths";
+
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -46,7 +48,7 @@ const ADMIN_LOGOUT_API = "/api/admin/settings/logout";
 const MONEY_ROOT = "/Admin/MoneyManagement";
 const ADMIN_DASHBOARD = "/Admin/Dashboard";
 const STOCK_MANAGEMENT = "/Admin/StockManagement";
-const EVENT_HUB = "/Admin/EventHub";
+const EVENT_HUB = EVENT_HUB_PATH;
 const EMAIL_CENTRE = "/Admin/Email/Sending";
 const LOTTERY_MANAGEMENT = "/Admin/LotteryManagement";
 const COLLAPSED_STORAGE_KEY = "burton_money_sidebar_collapsed";
@@ -193,7 +195,7 @@ function normalise(value: string | null | undefined) {
 }
 
 function cleanPath(value: string | null | undefined) {
-  const trimmed = String(value || "").trim();
+  const trimmed = canonicalEventHubHref(String(value || "").trim());
 
   if (!trimmed) return "";
 
@@ -216,7 +218,7 @@ function isSafeAdminHref(value: string | null | undefined) {
 
 function getSafeHref(value: string | null | undefined) {
   const href = String(value || "").trim();
-  return isSafeAdminHref(href) ? href : "";
+  return isSafeAdminHref(href) ? canonicalEventHubHref(href) : "";
 }
 
 function getItemStatus(item: SidebarItem): ItemStatus {
