@@ -24,6 +24,8 @@ const ALL_PERMISSION_KEYS = [
   "admin:users:manage",
 
   "event_hub:view",
+  "event_hub:tickets:manage",
+  "event_hub:tickets:check_in",
   "event_hub:manage",
 
   "contacts:view",

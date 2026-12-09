@@ -54,7 +54,12 @@ async function readResult(res: Response) {
   return data;
 }
 
-export default function TicketHubClient({ events, initialEvent, canManage }: { events: EventOption[]; initialEvent: string; canManage: boolean }) {
+export default function TicketHubClient({ events, initialEvent, canManage, canManageWebsiteEvents }: {
+  events: EventOption[];
+  initialEvent: string;
+  canManage: boolean;
+  canManageWebsiteEvents: boolean;
+}) {
   const [selected, setSelected] = useState(initialEvent || events[0]?.id || "");
   const [data, setData] = useState<HubData | null>(null);
   const [capacity, setCapacity] = useState("");
@@ -323,7 +328,7 @@ export default function TicketHubClient({ events, initialEvent, canManage }: { e
           <h1 className="flex items-center gap-3 text-3xl font-black"><Ticket aria-hidden="true" /> Ticket Hub</h1>
           <p className="mt-2 text-slate-300">{canManage ? "Manage bookings, issue complimentary tickets and check in guests." : "Verify ticket codes and check in guests."}</p>
         </div>
-        {canManage && <Link href={EVENT_HUB_PATHS.websiteEvents} className={button}><CalendarDays size={17} aria-hidden="true" /> Website Events</Link>}
+        {canManage && canManageWebsiteEvents && <Link href={EVENT_HUB_PATHS.websiteEvents} className={button}><CalendarDays size={17} aria-hidden="true" /> Website Events</Link>}
       </header>
 
       <div className={panel}>

@@ -307,6 +307,17 @@ const permissionGroups: PermissionGroup[] = [
         description: "Can create, edit, activate and archive events.",
       },
       {
+        key: "event_hub:tickets:manage",
+        label: "Manage event tickets",
+        description: "Requires View Event Hub. Can view buyer records, manage bookings, check guests in, and cancel and refund ticket orders.",
+        dangerous: true,
+      },
+      {
+        key: "event_hub:tickets:check_in",
+        label: "Check in event guests",
+        description: "Requires View Event Hub. Can scan or enter ticket codes. To give door-only access, leave Manage event tickets off.",
+      },
+      {
         key: "event_hub:contacts:view",
         label: "View event contacts",
         description: "Can view business, stallholder and event contact records.",
@@ -745,6 +756,11 @@ function filterKnownPermissions(value: unknown): string[] {
   return normalisePermissions(value).filter((key) => allowed.has(key));
 }
 
+function selectedPermissionMap(permissions: string[]) {
+  const selected = new Set(permissions);
+  return Object.fromEntries(allPermissionKeys.map((key) => [key, selected.has(key)]));
+}
+
 function roleLabel(role: AdminRole) {
   if (role === "main_admin") return "Main Admin";
   if (role === "editor") return "Editor";
@@ -996,10 +1012,9 @@ export default function AdminUsersClient() {
           fullName: cleanFullName || null,
           role,
           isActive,
-          permissions:
-            role === "main_admin"
-              ? allPermissionKeys
-              : selectedPermissions,
+          permissions: selectedPermissionMap(
+            role === "main_admin" ? allPermissionKeys : selectedPermissions,
+          ),
           twoFactorRequired: true,
         }),
       });
@@ -1066,7 +1081,7 @@ export default function AdminUsersClient() {
           id: admin.id,
           role: nextRole,
           isActive: nextIsActive,
-          permissions: permissionsToSave,
+          permissions: selectedPermissionMap(permissionsToSave),
           fullName:
             typeof nextValues.full_name === "string"
               ? nextValues.full_name
@@ -1085,12 +1100,14 @@ export default function AdminUsersClient() {
 
       setMessage(data.message || "Admin user updated successfully.");
       await loadAdmins();
+      return true;
     } catch (err: unknown) {
       setError(
         err instanceof Error
           ? err.message
           : "Something went wrong while updating the admin user.",
       );
+      return false;
     } finally {
       setUpdatingId(null);
     }
@@ -1103,8 +1120,9 @@ export default function AdminUsersClient() {
         : draftPermissions[admin.id] ||
           filterKnownPermissions(admin.permissions);
 
-    await updateAdmin(admin, {}, permissionsToSave);
-    setExpandedAdminId(null);
+    if (await updateAdmin(admin, {}, permissionsToSave)) {
+      setExpandedAdminId(null);
+    }
   }
 
   function renderPermissionGroups(args: {

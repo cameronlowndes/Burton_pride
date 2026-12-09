@@ -1,14 +1,10 @@
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
+import { getCurrentAdmin } from "@/lib/adminPermissions";
 import { supabaseAdmin } from "@/lib/supabase/supabaseAdmin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const ADMIN_ID_COOKIE = "burton_admin_id";
-const ADMIN_EMAIL_COOKIE = "burton_admin_email";
-const SESSION_COOKIE = "burton_admin_session";
 
 const ADMIN_USERS_TABLE = "admin_users";
 
@@ -120,6 +116,8 @@ const ALL_PERMISSION_KEYS = [
    * Event Hub
    */
   "event_hub:view",
+  "event_hub:tickets:manage",
+  "event_hub:tickets:check_in",
   "event_hub:events:manage",
   "event_hub:contacts:view",
   "event_hub:contacts:manage",
@@ -512,16 +510,8 @@ function getSafeMessage(error: unknown) {
 }
 
 async function requireCurrentAdminManager(): Promise<CurrentAdmin> {
-  const cookieStore = await cookies();
-
-  const adminId =
-    cookieStore.get(ADMIN_ID_COOKIE)?.value || "";
-  const adminEmail =
-    cookieStore.get(ADMIN_EMAIL_COOKIE)?.value || "";
-  const sessionToken =
-    cookieStore.get(SESSION_COOKIE)?.value || "";
-
-  if (!adminId || !adminEmail || !sessionToken) {
+  const authenticatedAdmin = await getCurrentAdmin();
+  if (!authenticatedAdmin?.is_active) {
     throw new Error("AUTH_REQUIRED");
   }
 
@@ -530,8 +520,7 @@ async function requireCurrentAdminManager(): Promise<CurrentAdmin> {
     .select(
       "id,email,role,is_active,permissions",
     )
-    .eq("id", adminId)
-    .eq("email", adminEmail)
+    .eq("id", authenticatedAdmin.id)
     .eq("is_active", true)
     .maybeSingle();
 
@@ -550,7 +539,7 @@ async function requireCurrentAdminManager(): Promise<CurrentAdmin> {
 
   const allowed =
     admin.role === "main_admin" ||
-    isMainAdminEmail(admin.email || adminEmail) ||
+    isMainAdminEmail(admin.email) ||
     hasPermissionValue(
       admin.permissions,
       "admin:users:manage",

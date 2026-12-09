@@ -99,7 +99,8 @@ async function requireViewAdmin() {
     };
   }
 
-  if (!hasEventHubViewAccess(admin)) {
+  const ticketAccess = await getTicketAccess(admin);
+  if (!hasEventHubViewAccess(admin) && !ticketAccess.checkIn) {
     return {
       ok: false as const,
       response: errorResponse({
@@ -118,7 +119,7 @@ async function requireViewAdmin() {
     };
   }
 
-  return { ok: true as const, admin };
+  return { ok: true as const, admin, ticketAccess };
 }
 
 async function requireManageAdmin() {
@@ -197,14 +198,13 @@ export async function GET() {
 
     const canViewApplications = auth.admin.permissionKeys.includes("event_hub:view")
       && auth.admin.permissionKeys.some((key) => key === "event_hub:applications:view" || key === "event_hub:applications:manage");
-    const ticketAccess = await getTicketAccess(auth.admin);
     const items = (data ?? []).map((item) => ({ ...item, href: canonicalEventHubHref(item.href ?? "") }));
 
     return NextResponse.json(
       {
         ok: true,
         availableLinks: [
-          ...(ticketAccess.checkIn ? [EVENT_HUB_PATHS.ticketHub] : []),
+          ...(auth.ticketAccess.checkIn ? [EVENT_HUB_PATHS.ticketHub] : []),
           ...(canViewApplications ? [EVENT_HUB_PATHS.applicationBuilder] : []),
         ],
         source: "database",
